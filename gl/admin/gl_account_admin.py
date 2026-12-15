@@ -1,12 +1,20 @@
-"""План счетов: список с остатками, субсчета — в карточке счёта."""
+"""
+План счетов. По умолчанию — дерево: Баланс / P&L → раздел → счёт → субсчёт,
+у счетов P&L видно, откуда они заполняются (статьи ДДС, продажи 1С, ведомости).
+Список с фильтрами — по кнопке «Списком».
+"""
 
 from __future__ import annotations
+
+import json
 
 from django.contrib import admin, messages
 from django.db.models import DecimalField, Sum, Value
 from django.db.models.functions import Coalesce
 from django.http import HttpRequest
 from django.shortcuts import redirect
+from django.template.response import TemplateResponse
+from django.urls import path
 from django.urls import reverse
 from django.utils.html import format_html
 
@@ -133,12 +141,49 @@ class GLAccountAdmin(AppModelAdmin):
         ("Описание", {"classes": ["tab"], "fields": ("description",)}),
     )
 
-    actions_list = ["sync_banks", "make_opening", "export_xlsx", "export_csv"]
+    actions_list = ["tree_link", "sync_banks", "make_opening", "export_xlsx", "export_csv"]
 
     def get_inlines(self, request, obj):
         if obj is None or obj.parent_id is None:
             return [SubAccountInline]
         return []
+
+    def get_urls(self):
+        return [
+            path("tree/", self.admin_site.admin_view(self.tree_view), name="gl_glaccount_tree"),
+            *super().get_urls(),
+        ]
+
+    def changelist_view(self, request, extra_context=None):
+        # по умолчанию — дерево; список — по кнопке «Списком» (?list=1) или с фильтрами
+        if request.GET.get("list"):
+            request.GET = request.GET.copy()
+            request.GET.pop("list")
+        elif request.method == "GET" and not request.GET:
+            return redirect(reverse("admin:gl_glaccount_tree"))
+        return super().changelist_view(request, extra_context)
+
+    def tree_view(self, request):
+        from django.core.exceptions import PermissionDenied
+
+        from ..services.tree import build_tree
+
+        if not self.has_view_or_change_permission(request):
+            raise PermissionDenied
+        data = build_tree()
+        return TemplateResponse(request, "gl/gl_tree.html", {
+            **self.admin_site.each_context(request),
+            "title": "План счетов",
+            "opts": self.model._meta,
+            **data,
+            "open_state": json.dumps(data["open_state"]),
+            "list_url": reverse("admin:gl_glaccount_changelist") + "?list=1",
+            "xlsx_url": reverse("admin:gl_glaccount_export_xlsx"),
+        })
+
+    @action(description="Деревом", url_path="tree-link", icon="account_tree")
+    def tree_link(self, request: HttpRequest):
+        return redirect(reverse("admin:gl_glaccount_tree"))
 
     def formfield_for_foreignkey(self, db_field, request, **kwargs):
         if db_field.name == "parent":

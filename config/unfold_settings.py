@@ -33,7 +33,7 @@ UNFOLD_SETTINGD = {
     },
     "STYLES": [
         lambda request: static("css/output.css"),
-        lambda request: static("css/cosmo.css") + "?v=63",  # сбросить кэш браузера при правках
+        lambda request: static("css/cosmo.css") + "?v=65",  # сбросить кэш браузера при правках
     ],
     "SIDEBAR": {
         "show_search": True,
@@ -127,6 +127,12 @@ UNFOLD_SETTINGD = {
                         "permission": view("dashboard.cashbalanceday"),
                     },
                     {
+                        "title": "P&L",
+                        "icon": "monitoring",
+                        "link": reverse_lazy("admin:pl_plline_changelist"),
+                        "permission": view("pl.plline"),
+                    },
+                    {
                         "title": "Сверка с банком",
                         "icon": "fact_check",
                         "link": reverse_lazy("admin:dashboard_cashcheck_changelist"),
@@ -138,6 +144,25 @@ UNFOLD_SETTINGD = {
                         "link": reverse_lazy("admin:dashboard_cpaudit_changelist"),
                         "permission": view("dashboard.cpaudit"),
                     },
+                ],
+            },
+            # P&L: справочники и данные 1С
+            {
+                "title": "P&L — настройки и данные",
+                "separator": True,
+                "collapsible": True,
+                "items": [
+                    {"title": "Привязка статей ДДС", "icon": "link", "link": reverse_lazy("admin:pl_cfplmap_changelist"), "permission": view("pl.cfplmap")},
+                    {"title": "Правила подразделений", "icon": "call_split", "link": reverse_lazy("admin:pl_deptrule_changelist"), "permission": view("pl.deptrule")},
+                    {"title": "Подразделения", "icon": "storefront", "link": reverse_lazy("admin:pl_department_changelist"), "permission": view("pl.department")},
+                    {"title": "Сотрудники", "icon": "badge", "link": reverse_lazy("admin:pl_employee_changelist"), "permission": view("pl.employee")},
+                    {"title": "Комитенты", "icon": "inventory", "link": reverse_lazy("admin:pl_committent_changelist"), "permission": view("pl.committent")},
+                    {"title": "Посредники и комиссионеры", "icon": "handshake", "link": reverse_lazy("admin:pl_intermediary_changelist"), "permission": view("pl.intermediary")},
+                    {"title": "Ставки НДС", "icon": "percent", "link": reverse_lazy("admin:pl_vatrate_changelist"), "permission": view("pl.vatrate")},
+                    {"title": "Продажи 1С", "icon": "shopping_cart", "link": reverse_lazy("admin:pl_saleline_changelist"), "permission": view("pl.saleline")},
+                    {"title": "Приходы 1С", "icon": "inventory_2", "link": reverse_lazy("admin:pl_incomeline_changelist"), "permission": view("pl.incomeline")},
+                    {"title": "Зарплата и взносы", "icon": "payments", "link": reverse_lazy("admin:pl_payrollline_changelist"), "permission": view("pl.payrollline")},
+                    {"title": "Загруженные файлы 1С", "icon": "upload_file", "link": reverse_lazy("admin:pl_importedfile_changelist"), "permission": view("pl.importedfile")},
                 ],
             },
             # Справочники

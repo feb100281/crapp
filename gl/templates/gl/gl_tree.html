@@ -1,0 +1,108 @@
+{% extends "admin/base_site.html" %}
+{% load l10n %}
+
+{% block content %}
+<div class="pk-cf-page">
+
+    <div class="pk-card pk-cf-card pk-tree"
+         x-data='{ "open": {{ open_state|safe }}, "q": "" }'
+         x-init="$nextTick(() => pkTreeZebra($el)); $watch('open', () => $nextTick(() => pkTreeZebra($el))); $watch('q', () => $nextTick(() => pkTreeZebra($el)))">
+        <div class="pk-cf-actions pk-tree-bar">
+            <input type="search" class="pk-input pk-tree-search" placeholder="Поиск: код, счёт, статья ДДС"
+                   x-model.debounce.150ms="q">
+            <button type="button" class="pk-btn" x-on:click="Object.keys(open).forEach(k => open[k] = true)">Развернуть всё</button>
+            <button type="button" class="pk-btn" x-on:click="Object.keys(open).forEach(k => open[k] = !/^i/.test(k))">Только счета</button>
+            <span class="pk-cf-hint">счетов {{ counts.accounts }} · субсчетов {{ counts.subs }}</span>
+            {% if map_url %}<a href="{{ map_url }}" class="pk-btn"><span class="material-symbols-outlined">link</span>Привязка статей ДДС</a>{% endif %}
+            {% if report_url %}<a href="{{ report_url }}" class="pk-btn"><span class="material-symbols-outlined">monitoring</span>P&amp;L</a>{% endif %}
+            <a href="{{ xlsx_url }}" class="pk-btn pk-btn-excel"><span class="material-symbols-outlined">download</span>Excel</a>
+            <a href="{{ list_url }}" class="pk-btn"><span class="material-symbols-outlined">list</span>Списком</a>
+        </div>
+
+        <div class="pk-cf-scroll">
+            <table class="pk-cf-table pk-tree-table">
+                <thead>
+                    <tr>
+                        <th class="pk-tree-actions"></th>
+                        <th class="pk-cf-name">Счёт</th>
+                        <th>Характер</th>
+                        <th>Откуда в P&amp;L</th>
+                        <th class="pk-cf-num">Сальдо, ₽</th>
+                        <th class="pk-cf-num">P&amp;L {% if year %}{{ year|unlocalize }}{% endif %}, ₽</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for r in rows %}
+                        <tr class="pk-tree-{{ r.kind }} pk-cf-l{{ r.level }}{% if r.kind == 'item' or r.kind == 'sub' %}{% if not r.active %} pk-tree-off{% endif %}{% endif %}"
+                            data-s="{{ r.search }}"
+                            x-show="q ? $el.dataset.s.includes(q.toLowerCase()) : ({{ r.show }})">
+                            <td class="pk-tree-actions">
+                                {% if r.edit_url %}<a href="{{ r.edit_url }}" title="Изменить"><span class="material-symbols-outlined">edit</span></a>{% else %}<span class="pk-tree-noop"></span>{% endif %}
+                                {% if r.add_url %}<a href="{{ r.add_url }}" title="{% if r.kind == 'direction' %}Добавить счёт{% else %}Добавить субсчёт{% endif %}"><span class="material-symbols-outlined">add</span></a>{% endif %}
+                            </td>
+                            <th class="pk-cf-name">
+                                <div class="pk-cf-label">
+                                    {% if r.children %}
+                                        <button type="button" class="pk-cf-toggle"
+                                                x-on:click="open['{{ r.id }}'] = !open['{{ r.id }}']"
+                                                x-bind:class="open['{{ r.id }}'] && 'pk-cf-open'">
+                                            <span class="material-symbols-outlined">chevron_right</span>
+                                        </button>
+                                    {% else %}
+                                        <span class="pk-cf-spacer"></span>
+                                    {% endif %}
+                                    <span class="pk-cf-code">{{ r.code }}</span>
+                                    {% if r.edit_url %}<a href="{{ r.edit_url }}">{{ r.name }}</a>{% else %}<span>{{ r.name }}</span>{% endif %}
+                                    {% if r.extra %}<span class="pk-cf-hint">{{ r.extra }}</span>{% endif %}
+                                </div>
+                            </th>
+                            <td>{{ r.nature|default:"" }}</td>
+                            <td>
+                                {% for s in r.sources %}{% if not s.url %}<div class="pk-cf-hint">{{ s.label }}</div>{% endif %}{% endfor %}
+                                {% if r.n_sources %}
+                                    <details class="pk-pop" x-on:toggle="pkPop($el)">
+                                        <summary class="pk-cf-link" title="Какие статьи ДДС идут на этот счёт">статей ДДС: {{ r.n_sources }}</summary>
+                                        <div class="pk-pop-body">
+                                            {% for s in r.sources %}{% if s.url %}
+                                                <a href="{{ s.url }}" target="_blank" rel="noopener">
+                                                    <span class="pk-pop-name">{{ s.label }}</span>
+                                                </a>
+                                            {% endif %}{% endfor %}
+                                        </div>
+                                    </details>
+                                {% endif %}
+                            </td>
+                            <td class="pk-cf-num">{{ r.balance|default:"" }}</td>
+                            <td class="pk-cf-num{% if r.pl_neg %} pk-cf-neg{% endif %}">{{ r.pl_sum|default:"" }}</td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+<script>
+    function pkPop(el) {
+        if (!el.open) return;
+        document.querySelectorAll("details.pk-pop[open]").forEach((d) => { if (d !== el) d.open = false; });
+        const r = el.querySelector("summary").getBoundingClientRect();
+        const body = el.querySelector(".pk-pop-body");
+        const below = window.innerHeight - r.bottom > 340;
+        body.style.left = r.left + "px";
+        body.style.top = below ? (r.bottom + 4) + "px" : "auto";
+        body.style.bottom = below ? "auto" : (window.innerHeight - r.top + 4) + "px";
+    }
+    document.addEventListener("click", (e) => {
+        if (!e.target.closest("details.pk-pop")) document.querySelectorAll("details.pk-pop[open]").forEach((d) => d.open = false);
+    });
+    function pkTreeZebra(root) {
+        let i = 0;
+        root.querySelectorAll("tbody tr").forEach((tr) => {
+            const leaf = tr.classList.contains("pk-tree-item") || tr.classList.contains("pk-tree-sub");
+            if (!leaf) { i = 0; tr.classList.remove("pk-tree-zebra"); return; }
+            const shown = tr.style.display !== "none";
+            tr.classList.toggle("pk-tree-zebra", shown && i++ % 2 === 1);
+        });
+    }
+</script>
+{% endblock %}

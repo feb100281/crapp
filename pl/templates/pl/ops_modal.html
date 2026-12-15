@@ -1,0 +1,59 @@
+{# Фрагмент для модалки: строки P&L за период (htmx) #}
+{% load l10n %}
+<div class="pk-ops">
+    <div class="pk-ops-head">
+        <div class="pk-hero-kicker">P&amp;L · {{ period }}</div>
+        <div class="pk-ops-title">{{ title }}</div>
+        <div class="pk-ops-sub">{{ scope }}</div>
+        <div class="pk-ops-tools">
+            {% if rows %}<a href="{{ csv_url }}" class="pk-btn"><span class="material-symbols-outlined">download</span>CSV — все строки ({{ count|unlocalize }})</a>{% endif %}
+        </div>
+    </div>
+
+    <div class="pk-kpi-grid">
+        {% for k in kpis %}
+            <div class="pk-kpi-card">
+                <div class="pk-kpi-label">{{ k.label }}</div>
+                <div class="pk-kpi-value pk-kpi-{{ k.tone }}">{{ k.value }}</div>
+            </div>
+        {% endfor %}
+    </div>
+
+    {% if rows %}
+        <div class="pk-mini-note">Продажи и себестоимость сложены по группам номенклатуры — «Продажи 1С» открывает сами строки (в новой вкладке).{% if limited %} Показаны {{ limit }} крупнейших из {{ count }}.{% endif %}</div>
+        <div class="pk-scroll pk-ops-scroll">
+            <table class="pk-mini-table">
+                <thead>
+                    <tr>
+                        <th>Месяц</th>
+                        <th>Подразделение</th>
+                        <th>Счёт</th>
+                        <th>Источник</th>
+                        <th>Контрагент / основание</th>
+                        <th class="pk-num">НДС, ₽</th>
+                        <th class="pk-num">Сумма без НДС, ₽</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for r in rows %}
+                        <tr>
+                            <td>{{ r.period|date:"m.Y" }}</td>
+                            <td>{{ r.department }}</td>
+                            <td>{{ r.account_name }}</td>
+                            <td>{{ r.badge }}{% if r.rows > 1 %}<div class="pk-mini-note">строк: {{ r.rows|unlocalize }}</div>{% endif %}</td>
+                            <td>
+                                {% if r.cp_name %}<div>{{ r.cp_name }}</div>{% endif %}
+                                <div class="pk-mini-note">{{ r.ref|truncatechars:160 }}</div>
+                                {% if r.sales_url %}<a href="{{ r.sales_url }}" target="_blank" rel="noopener" class="pk-cf-link">Продажи 1С →</a>{% endif %}
+                            </td>
+                            <td class="pk-num">{% if r.vat %}{{ r.vat|floatformat:"0g" }}{% endif %}</td>
+                            <td class="pk-num">{{ r.cell }}</td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    {% else %}
+        <div class="pk-dd-empty">Строк нет</div>
+    {% endif %}
+</div>

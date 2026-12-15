@@ -1,0 +1,23 @@
+{% extends "admin/base_site.html" %}
+
+{% block content %}
+<div class="pk-cf-page">
+    <div class="pk-card" style="padding:24px;max-width:720px">
+        <div class="pk-hero-kicker">P&amp;L · комитенты</div>
+        <h2 style="font-size:18px;font-weight:600;margin:6px 0 12px">Загрузить заполненный файл</h2>
+        <p class="pk-mini-note" style="margin-bottom:16px">
+            Файл — из кнопки «Скачать для заполнения». Строки узнаются по колонке ID.
+            Берутся колонки «Вознаграждение, %», «С», «По», «Договор / комментарий»;
+            пустая ячейка значение не меняет.
+        </p>
+        <form method="post" enctype="multipart/form-data">
+            {% csrf_token %}
+            <input type="file" name="file" accept=".xlsx" required class="pk-input" style="margin-bottom:16px">
+            <div style="display:flex;gap:8px">
+                <button type="submit" class="pk-btn pk-btn-primary"><span class="material-symbols-outlined">upload_file</span>Загрузить</button>
+                <a href="{{ back }}" class="pk-btn">Отмена</a>
+            </div>
+        </form>
+    </div>
+</div>
+{% endblock %}

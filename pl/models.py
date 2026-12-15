@@ -1,0 +1,403 @@
+"""
+P&L (отчёт о прибылях и убытках) — справочники, загруженные данные 1С и витрина.
+
+Справочники (заполняются в админке):
+    Department      подразделения (магазины) + написания из 1С и ИНН арендодателей
+    VatRate         ставка НДС с даты (20 % до 2025, 22 % с 01.01.2026)
+    CFPLMap         статья ДДС → счёт P&L (или «не в P&L» / «из начислений»)
+    Intermediary    посредники (Инмайрум, комиссионеры, агенты) и их % вознаграждения
+    Employee        сотрудник → подразделение (для зарплаты)
+
+Данные 1С (загружает команда pl_import, каждый файл заменяет свой период):
+    SaleLine        продажи: выручка с НДС, себестоимость тремя частями
+    IncomeLine      приходы товаров: цена закупки без НДС, пошлина
+    PayrollLine     начисленная зарплата и взносы по сотрудникам за месяц
+
+Витрина (собирает команда pl_build, целиком заново):
+    PLLine          месяц × подразделение × счёт P&L, сумма без НДС;
+                    + доход, − расход
+"""
+
+from __future__ import annotations
+
+from django.db import models
+
+from gl.models import GLAccount
+from treasury.models.cf_item_model import CFItem
+
+
+# ----------------------------------------------------------------------
+# Справочники
+# ----------------------------------------------------------------------
+
+
+class Department(models.Model):
+    name = models.CharField(max_length=100, unique=True, verbose_name="Подразделение")
+    aliases = models.TextField(
+        blank=True, default="", verbose_name="Другие написания",
+        help_text="Как подразделение или склад называется в отчётах 1С — по одному в строке",
+    )
+    is_store = models.BooleanField(default=False, verbose_name="Магазин")
+    sort = models.PositiveSmallIntegerField(default=100, verbose_name="Порядок")
+    is_active = models.BooleanField(default=True, verbose_name="Активно")
+
+    class Meta:
+        verbose_name = "Подразделение"
+        verbose_name_plural = "Подразделения"
+        ordering = ["sort", "name"]
+
+    def __str__(self) -> str:
+        return self.name
+
+    def names(self) -> list[str]:
+        return [self.name, *[a.strip() for a in self.aliases.splitlines() if a.strip()]]
+
+
+
+class VatRate(models.Model):
+    date_from = models.DateField(unique=True, verbose_name="Действует с")
+    rate = models.DecimalField(max_digits=5, decimal_places=2, verbose_name="Ставка, %")
+    note = models.CharField(max_length=200, blank=True, default="", verbose_name="Комментарий")
+
+    class Meta:
+        verbose_name = "Ставка НДС"
+        verbose_name_plural = "Ставки НДС"
+        ordering = ["-date_from"]
+
+    def __str__(self) -> str:
+        return f"{self.rate}% с {self.date_from:%d.%m.%Y}"
+
+
+class PLMode(models.TextChoices):
+    PL = "PL", "По оплате (ДДС)"
+    ACCRUAL = "ACCRUAL", "Из начислений"
+    NONE = "NONE", "Не в P&L"
+
+
+class CFPLMap(models.Model):
+    cf_item = models.OneToOneField(
+        CFItem, on_delete=models.CASCADE, related_name="pl_map", verbose_name="Статья ДДС"
+    )
+    mode = models.CharField(max_length=10, choices=PLMode.choices, default=PLMode.NONE, verbose_name="Как в P&L")
+    account = models.ForeignKey(
+        GLAccount, on_delete=models.PROTECT, null=True, blank=True, related_name="pl_maps",
+        limit_choices_to={"section__gte": 20}, verbose_name="Счёт P&L",
+    )
+    fallback_account = models.ForeignKey(
+        GLAccount, on_delete=models.PROTECT, null=True, blank=True, related_name="pl_fallback_maps",
+        limit_choices_to={"section__gte": 20}, verbose_name="Нет ведомости — по оплате на счёт",
+        help_text="Только для «Из начислений»: в месяцах, за которые не загружена ведомость "
+                  "(для счёта взносов — файл взносов), берётся оплата по этой статье",
+    )
+    with_vat = models.BooleanField(
+        default=True, verbose_name="Выделять НДС",
+        help_text="Если в назначении платежа нет суммы НДС — выделить по ставке на дату. «Без НДС» в назначении — не выделять",
+    )
+    department = models.ForeignKey(
+        Department, on_delete=models.SET_NULL, null=True, blank=True, verbose_name="Подразделение",
+        help_text="Для всех платежей статьи. Точнее — «Правила подразделений». Пусто — «Общие расходы»",
+    )
+    note = models.CharField(max_length=300, blank=True, default="", verbose_name="Комментарий")
+
+    class Meta:
+        verbose_name = "Статья ДДС → P&L"
+        verbose_name_plural = "Привязка статей ДДС к P&L"
+        ordering = ["cf_item__code"]
+
+    def __str__(self) -> str:
+        return f"{self.cf_item} → {self.get_mode_display()}"
+
+
+class DeptRule(models.Model):
+    """
+    Правило: к какому подразделению относится платёж из ДДС.
+    Условия необязательные, но хотя бы одно нужно. Срабатывает самое точное
+    правило (больше условий), при равенстве — с более узким периодом.
+    Важнее подразделения, указанного в привязке статьи ДДС.
+    """
+
+    department = models.ForeignKey(Department, on_delete=models.CASCADE, related_name="rules",
+                                   verbose_name="Подразделение")
+    cp = models.ForeignKey("cp.CP", on_delete=models.CASCADE, null=True, blank=True, related_name="dept_rules",
+                           verbose_name="Контрагент")
+    cf_item = models.ForeignKey(CFItem, on_delete=models.CASCADE, null=True, blank=True, related_name="dept_rules",
+                                verbose_name="Статья ДДС", help_text="Статья — со всеми её подстатьями")
+    text = models.CharField(max_length=200, blank=True, default="", verbose_name="Текст в назначении",
+                            help_text="Например «Рига Молл» или номер договора аренды. Без учёта регистра")
+    date_from = models.DateField(null=True, blank=True, verbose_name="С")
+    date_to = models.DateField(null=True, blank=True, verbose_name="По")
+    note = models.CharField(max_length=300, blank=True, default="", verbose_name="Комментарий")
+    is_active = models.BooleanField(default=True, verbose_name="Активно")
+
+    class Meta:
+        verbose_name = "Правило подразделения"
+        verbose_name_plural = "Правила подразделений"
+        ordering = ["department__sort", "department__name", "cp__name"]
+
+    def __str__(self) -> str:
+        parts = [str(x) for x in (self.cp, self.cf_item) if x] + ([f"«{self.text}»"] if self.text else [])
+        return " · ".join(parts) + f" → {self.department}"
+
+    def clean(self):
+        from django.core.exceptions import ValidationError
+
+        if not (self.cp_id or self.cf_item_id or self.text.strip()):
+            raise ValidationError("Укажите хотя бы одно условие: контрагента, статью или текст")
+
+
+class MatchField(models.TextChoices):
+    WAREHOUSE = "warehouse", "Склад"
+    AGENT = "agent", "Агент"
+    DEPARTMENT = "department", "Подразделение"
+    DOC = "doc", "Документ (Регистратор)"
+
+
+class Intermediary(models.Model):
+    name = models.CharField(max_length=200, verbose_name="Посредник")
+    match_field = models.CharField(
+        max_length=20, choices=MatchField.choices, default=MatchField.WAREHOUSE, verbose_name="Где искать в продажах"
+    )
+    pattern = models.CharField(
+        max_length=200, verbose_name="Текст",
+        help_text="Строка продаж относится к посреднику, если поле содержит этот текст (без учёта регистра). «*» — любое непустое",
+    )
+    percent = models.DecimalField(
+        max_digits=6, decimal_places=2, default=0, verbose_name="Вознаграждение, %",
+        help_text="От выручки без НДС",
+    )
+    date_from = models.DateField(null=True, blank=True, verbose_name="С")
+    date_to = models.DateField(null=True, blank=True, verbose_name="По")
+    note = models.CharField(max_length=300, blank=True, default="", verbose_name="Договор / комментарий")
+    is_active = models.BooleanField(default=True, verbose_name="Активен")
+
+    class Meta:
+        verbose_name = "Посредник"
+        verbose_name_plural = "Посредники и комиссионеры"
+        ordering = ["name"]
+
+    def __str__(self) -> str:
+        return f"{self.name} ({self.percent}%)"
+
+
+class Committent(models.Model):
+    """Комитент: чей товар мы продаём на комиссии и какой % от продажи остаётся нам."""
+
+    name = models.CharField(
+        max_length=300, unique=True, verbose_name="Комитент",
+        help_text="Как поставщик называется в приходах 1С (операция «Приём на комиссию»)",
+    )
+    cp = models.ForeignKey(
+        "cp.CP", on_delete=models.SET_NULL, null=True, blank=True, related_name="committents",
+        verbose_name="Контрагент", help_text="Находится сам по названию; если не нашёлся — выберите",
+    )
+    percent = models.DecimalField(
+        max_digits=6, decimal_places=2, null=True, blank=True, verbose_name="Наше вознаграждение, %",
+        help_text="От цены продажи. Пусто — считается как выручка минус себестоимость 1С (оценка)",
+    )
+    date_from = models.DateField(null=True, blank=True, verbose_name="С")
+    date_to = models.DateField(null=True, blank=True, verbose_name="По")
+    note = models.CharField(max_length=300, blank=True, default="", verbose_name="Договор / комментарий")
+    is_active = models.BooleanField(default=True, verbose_name="Активен")
+
+    class Meta:
+        verbose_name = "Комитент"
+        verbose_name_plural = "Комитенты"
+        ordering = ["name"]
+
+    def __str__(self) -> str:
+        return self.title
+
+    @property
+    def title(self) -> str:
+        """Как в справочнике контрагентов; без привязки — как в приходах 1С."""
+        if self.cp_id:
+            return self.cp.title or self.cp.name or self.name
+        return self.name
+
+
+class Employee(models.Model):
+    name = models.CharField(max_length=200, unique=True, verbose_name="Сотрудник",
+                            help_text="Как в ведомости: «Фамилия И. О.»")
+    full_name = models.CharField(max_length=300, blank=True, default="", verbose_name="ФИО полностью")
+    position = models.CharField(max_length=300, blank=True, default="", verbose_name="Должность")
+    department = models.ForeignKey(
+        Department, on_delete=models.SET_NULL, null=True, blank=True, related_name="employees",
+        verbose_name="Подразделение",
+    )
+
+    class Meta:
+        verbose_name = "Сотрудник"
+        verbose_name_plural = "Сотрудники"
+        ordering = ["name"]
+
+    def __str__(self) -> str:
+        return self.name
+
+
+# ----------------------------------------------------------------------
+# Загруженные файлы и данные 1С
+# ----------------------------------------------------------------------
+
+
+class FileKind(models.TextChoices):
+    SALES = "SALES", "Продажи"
+    INCOMES = "INCOMES", "Приходы"
+    PAYROLL = "PAYROLL", "Расчётная ведомость"
+    CONTRIB = "CONTRIB", "Взносы"
+
+
+class ImportedFile(models.Model):
+    kind = models.CharField(max_length=10, choices=FileKind.choices, verbose_name="Вид")
+    name = models.CharField(max_length=500, verbose_name="Файл")
+    md5 = models.CharField(max_length=32, unique=True, verbose_name="MD5")
+    date_from = models.DateField(null=True, verbose_name="С")
+    date_to = models.DateField(null=True, verbose_name="По")
+    rows = models.IntegerField(default=0, verbose_name="Строк")
+    loaded_at = models.DateTimeField(auto_now=True, verbose_name="Загружен")
+
+    class Meta:
+        verbose_name = "Загруженный файл"
+        verbose_name_plural = "Загруженные файлы 1С"
+        ordering = ["-loaded_at"]
+
+    def __str__(self) -> str:
+        return self.name
+
+
+class SaleLine(models.Model):
+    file = models.ForeignKey(ImportedFile, on_delete=models.CASCADE, related_name="sales", verbose_name="Файл")
+    date = models.DateField(db_index=True, verbose_name="Дата")
+    doc = models.CharField(max_length=300, verbose_name="Документ")
+    doc_type = models.CharField(max_length=60, db_index=True, verbose_name="Вид документа")
+    order = models.CharField(max_length=50, blank=True, default="", verbose_name="Заказ")
+    manager = models.CharField(max_length=200, blank=True, default="", verbose_name="Менеджер")
+    department_1c = models.CharField(max_length=200, blank=True, default="", verbose_name="Подразделение (1С)")
+    agent = models.CharField(max_length=300, blank=True, default="", verbose_name="Агент")
+    warehouse = models.CharField(max_length=200, blank=True, default="", verbose_name="Склад")
+    group = models.CharField(max_length=200, blank=True, default="", verbose_name="Группа")
+    kind = models.CharField(max_length=200, blank=True, default="", verbose_name="Вид номенклатуры")
+    article = models.CharField(max_length=200, blank=True, default="", verbose_name="Артикул")
+    barcode = models.CharField(max_length=50, blank=True, default="", db_index=True, verbose_name="Штрихкод")
+    brand = models.CharField(max_length=200, blank=True, default="", verbose_name="Марка")
+    item = models.CharField(max_length=500, blank=True, default="", verbose_name="Номенклатура")
+    characteristic = models.CharField(max_length=500, blank=True, default="", verbose_name="Характеристика")
+    qty = models.FloatField(default=0, verbose_name="Кол-во")
+    revenue = models.FloatField(default=0, verbose_name="Выручка с НДС")
+    cost_total = models.FloatField(default=0, verbose_name="Себестоимость всего")
+    cost_purchase = models.FloatField(default=0, verbose_name="Стоимость закупки")
+    cost_extra = models.FloatField(default=0, verbose_name="Доп. расходы и отклонения")
+    cost_selling = models.FloatField(default=0, verbose_name="Расходы на продажу")
+
+    # заполняет pl_build
+    department = models.ForeignKey(Department, on_delete=models.SET_NULL, null=True, blank=True,
+                                   verbose_name="Подразделение")
+    vat_rate = models.FloatField(null=True, verbose_name="НДС, %")
+    revenue_net = models.FloatField(null=True, verbose_name="Выручка без НДС")
+    is_service = models.BooleanField(default=False, verbose_name="Услуга")
+    is_consignment = models.BooleanField(default=False, verbose_name="Товар комитента")
+    committent = models.ForeignKey(Committent, on_delete=models.SET_NULL, null=True, blank=True,
+                                   related_name="sales", verbose_name="Комитент")
+    commission = models.FloatField(default=0, verbose_name="Наше вознаграждение без НДС")
+    cost_est = models.FloatField(default=0, verbose_name="Себестоимость — оценка")
+    est_method = models.CharField(max_length=20, blank=True, default="", verbose_name="Как оценена")
+    est_note = models.CharField(max_length=300, blank=True, default="", verbose_name="Основание оценки")
+    intermediary = models.ForeignKey(Intermediary, on_delete=models.SET_NULL, null=True, blank=True,
+                                     verbose_name="Посредник")
+    fee = models.FloatField(default=0, verbose_name="Вознаграждение посредника")
+
+    class Meta:
+        verbose_name = "Продажа (1С)"
+        verbose_name_plural = "Продажи 1С"
+        ordering = ["-date", "id"]
+
+    def __str__(self) -> str:
+        return f"{self.date} {self.item}"
+
+
+class IncomeLine(models.Model):
+    file = models.ForeignKey(ImportedFile, on_delete=models.CASCADE, related_name="incomes", verbose_name="Файл")
+    date = models.DateField(db_index=True, verbose_name="Дата прихода")
+    number = models.CharField(max_length=50, blank=True, default="", verbose_name="Номер прихода")
+    supplier = models.CharField(max_length=300, blank=True, default="", verbose_name="Поставщик")
+    barcode = models.CharField(max_length=50, blank=True, default="", db_index=True, verbose_name="Штрихкод")
+    item_guid = models.CharField(max_length=40, blank=True, default="", verbose_name="GUID номенклатуры")
+    item = models.CharField(max_length=500, blank=True, default="", verbose_name="Номенклатура")
+    characteristic = models.CharField(max_length=500, blank=True, default="", verbose_name="Характеристика")
+    warehouse = models.CharField(max_length=200, blank=True, default="", verbose_name="Склад")
+    qty = models.FloatField(default=0, verbose_name="Кол-во")
+    amount_net = models.FloatField(default=0, verbose_name="Сумма без НДС")
+    vat_customs = models.FloatField(default=0, verbose_name="НДС из ГТД")
+    duty = models.FloatField(default=0, verbose_name="Пошлина")
+    operation = models.CharField(max_length=100, blank=True, default="", verbose_name="Операция")
+
+    class Meta:
+        verbose_name = "Приход (1С)"
+        verbose_name_plural = "Приходы 1С"
+        ordering = ["-date", "id"]
+
+    def __str__(self) -> str:
+        return f"{self.date} {self.item}"
+
+    @property
+    def unit_cost(self) -> float | None:
+        return (self.amount_net + self.duty) / self.qty if self.qty else None
+
+
+class PayrollLine(models.Model):
+    file = models.ForeignKey(ImportedFile, on_delete=models.CASCADE, related_name="payroll", verbose_name="Файл")
+    period = models.DateField(db_index=True, verbose_name="Месяц", help_text="1-е число месяца")
+    employee = models.ForeignKey(Employee, on_delete=models.PROTECT, related_name="payroll", verbose_name="Сотрудник")
+    kind = models.CharField(max_length=10, choices=FileKind.choices, verbose_name="Вид")
+    amount = models.FloatField(default=0, verbose_name="Сумма")
+
+    class Meta:
+        verbose_name = "Зарплата (ведомость)"
+        verbose_name_plural = "Зарплата и взносы"
+        ordering = ["-period", "employee__name"]
+
+    def __str__(self) -> str:
+        return f"{self.period:%m.%Y} {self.employee} {self.amount}"
+
+
+# ----------------------------------------------------------------------
+# Витрина
+# ----------------------------------------------------------------------
+
+
+class PLSource(models.TextChoices):
+    SALES = "SALES", "Продажи 1С"
+    COGS = "COGS", "Себестоимость 1С"
+    EST = "EST", "Себестоимость — оценка"
+    FEE = "FEE", "Посредники"
+    BANK = "BANK", "Банк / касса"
+    PAYROLL = "PAYROLL", "Ведомости"
+    FX = "FX", "Курсовые"
+
+
+class PLLine(models.Model):
+    period = models.DateField(db_index=True, verbose_name="Месяц")
+    year = models.IntegerField(db_index=True, verbose_name="Год")
+    month = models.IntegerField(verbose_name="Месяц №")
+    department = models.CharField(max_length=100, db_index=True, verbose_name="Подразделение")
+    section = models.IntegerField(verbose_name="Раздел")
+    account_code = models.CharField(max_length=7, db_index=True, verbose_name="Код счёта")
+    account_name = models.CharField(max_length=200, verbose_name="Счёт")
+    group_code = models.CharField(max_length=7, verbose_name="Код счёта верхнего уровня")
+    group_name = models.CharField(max_length=200, verbose_name="Счёт верхнего уровня")
+    source = models.CharField(max_length=10, choices=PLSource.choices, verbose_name="Источник")
+    amount = models.FloatField(verbose_name="Сумма без НДС, ₽")
+    vat = models.FloatField(default=0, verbose_name="НДС, ₽")
+    is_estimate = models.BooleanField(default=False, verbose_name="Оценка")
+    ref = models.CharField(max_length=300, blank=True, default="", verbose_name="Основание")
+    cp_name = models.CharField(max_length=500, blank=True, default="", verbose_name="Контрагент")
+    cp_inn = models.CharField(max_length=12, blank=True, default="", verbose_name="ИНН")
+    cf_code = models.CharField(max_length=6, blank=True, default="", verbose_name="Статья ДДС")
+    rows = models.IntegerField(default=1, verbose_name="Строк")
+
+    class Meta:
+        verbose_name = "Строка P&L"
+        verbose_name_plural = "P&L"
+        ordering = ["period", "account_code"]
+
+    def __str__(self) -> str:
+        return f"{self.period:%m.%Y} {self.account_name} {self.amount}"

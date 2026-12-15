@@ -415,3 +415,12 @@ html.dark .pm-cb { accent-color: #8193D9; }
 .dark .pk-dl-menu a { color: #f3f4f6; }
 .dark .pk-dl-menu a:hover { background: #374151; }
 .dark .pk-dl-menu a span { color: #9ca3af; }
+
+/* Отчёт P&L: строки рентабельности, промежуточные итоги */
+.pk-pl-table tr.pk-cf-pctrow td, .pk-pl-table tr.pk-cf-pctrow th { color: var(--color-pk-muted); font-size: 11.5px; font-style: italic; }
+.pk-pl-table tr.pk-cf-net th, .pk-pl-table tr.pk-cf-net td { border-top: 1px solid var(--color-pk-line); }
+/* Привязка статей ДДС к P&L: выпадашки читаемой ширины */
+.model-cfplmap #result_list select { min-width: 210px; }
+.model-cfplmap #result_list td.field-mode select { min-width: 230px; }
+.model-cfplmap #result_list td.field-account select { min-width: 300px; }
+.model-cfplmap #result_list td.field-fallback_account select { min-width: 260px; }

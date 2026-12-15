@@ -1,0 +1,56 @@
+{% extends "admin/base_site.html" %}
+{% load l10n %}
+
+{% block content %}
+<div class="pk-cf-page">
+    <div class="pk-cf-toolbar">
+        <div class="pk-seg">
+            {% for y in years %}
+                <a href="?y={{ y|unlocalize }}" class="pk-seg-item{% if year == y|unlocalize|stringformat:'s' %} pk-seg-active{% endif %}">{{ y|unlocalize }}</a>
+            {% endfor %}
+            <a href="?" class="pk-seg-item{% if not year %} pk-seg-active{% endif %}">Весь период</a>
+        </div>
+    </div>
+
+    <div class="pk-card pk-cf-card">
+        <div class="pk-cf-actions">
+            <span class="pk-cf-hint">Платежи по ДДС, которые попали в «Общие расходы». «+ правило» — отнести к подразделению: контрагент и статья уже подставлены. После правок — «P&amp;L: пересчитать».</span>
+            <span class="pk-cf-hint">Итого: {{ total }}</span>
+            <a href="{{ rules_url }}" class="pk-btn"><span class="material-symbols-outlined">rule</span>Все правила</a>
+        </div>
+        <div class="pk-cf-scroll">
+            <table class="pk-mini-table">
+                <thead>
+                    <tr>
+                        <th>Статья ДДС · счёт P&amp;L</th>
+                        <th>Контрагент</th>
+                        <th>ИНН</th>
+                        <th class="pk-num">Платежей</th>
+                        <th>Последний</th>
+                        <th class="pk-num">Сумма без НДС, ₽</th>
+                        <th></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for r in rows %}
+                        <tr>
+                            <td><span class="pk-cf-code">{{ r.cf_code }}</span> {{ r.group_name }}</td>
+                            <td>{{ r.cp_name|default:"—" }}</td>
+                            <td>{{ r.cp_inn }}</td>
+                            <td class="pk-num">{{ r.n|unlocalize }}</td>
+                            <td>{{ r.last|date:"m.Y" }}</td>
+                            <td class="pk-num">{{ r.cell }}</td>
+                            <td style="white-space:nowrap">
+                                <a href="{{ r.add_url }}" class="pk-cf-link" target="_blank" rel="noopener">+ правило</a>
+                                {% if r.cp_add_url %} · <a href="{{ r.cp_add_url }}" class="pk-cf-link" target="_blank" rel="noopener" title="Все платежи контрагента, по любой статье">весь контрагент</a>{% endif %}
+                            </td>
+                        </tr>
+                    {% empty %}
+                        <tr><td colspan="7" class="pk-dd-empty">Всё распределено</td></tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+{% endblock %}
