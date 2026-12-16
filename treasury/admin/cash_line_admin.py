@@ -14,7 +14,8 @@ from unfold.contrib.filters.admin import (
     RangeDateFilter,
     RangeNumericFilter,
 )
-from unfold.decorators import display
+from unfold.decorators import action, display
+from unfold.enums import ActionVariant
 
 from core.admins.badges import Badge, ChoiceBadge
 from core.admins.base_admin import AppModelAdmin, AppTabularInline
@@ -139,10 +140,63 @@ class CashLineAdmin(AppModelAdmin):
     ]
 
     inlines = [CashLineAllocInline]
+    actions_list = ["month_report_link"]
 
     def changelist_view(self, request, extra_context=None):
         not_in_1c_hint(request)
         return super().changelist_view(request, extra_context)
+
+    # --- отчёт по кассе за месяц (Excel для руководства)
+
+    def get_urls(self):
+        from django.urls import path
+
+        return [
+            path("month-report/", self.admin_site.admin_view(self.month_report_view),
+                 name="treasury_cashline_month_report"),
+            *super().get_urls(),
+        ]
+
+    @action(description="Отчёт по кассе", url_path="month-report-link", icon="summarize",
+            variant=ActionVariant.PRIMARY)
+    def month_report_link(self, request):
+        from django.shortcuts import redirect
+
+        return redirect(reverse("admin:treasury_cashline_month_report"))
+
+    def month_report_view(self, request):
+        from datetime import date
+
+        from django.core.exceptions import PermissionDenied
+        from django.template.response import TemplateResponse
+
+        from core.reports.http import xlsx_response
+
+        from ..services import cash_month_report as rep
+
+        if not self.has_view_or_change_permission(request):
+            raise PermissionDenied
+        default = rep.default_period()
+        error = ""
+        try:
+            d1 = date.fromisoformat(request.GET["d1"]) if request.GET.get("d1") else (default and default[0])
+            d2 = date.fromisoformat(request.GET["d2"]) if request.GET.get("d2") else (default and default[1])
+        except ValueError:
+            d1, d2 = default or (None, None)
+            error = "Неверная дата"
+        if d1 and d2 and d1 > d2:
+            error = "Дата начала позже даты конца"
+        if request.GET.get("go") and d1 and d2 and not error:
+            return xlsx_response(rep.build(d1, d2), f"Касса за {rep.period_title(d1, d2)}")
+        upto = rep.loaded_to()
+        return TemplateResponse(request, "treasury/cash_month_report.html", {
+            **self.admin_site.each_context(request),
+            "title": "Отчёт по кассе",
+            "opts": self.model._meta,
+            "d1": d1, "d2": d2, "upto": upto, "error": error,
+            "presets": [(rep.month_title(m), f"{m:%Y-%m-%d}", f"{rep.default_period_for(m)[1]:%Y-%m-%d}")
+                        for m in rep.months()[:3]],
+        })
 
     def get_list_display(self, request):
         cols = list(super().get_list_display(request))

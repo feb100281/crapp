@@ -11,6 +11,7 @@
                 <a href="#" hx-get="{{ cp_url }}" hx-target="#pk-ops-body" class="pk-seg-item{% if view == 'cp' %} pk-seg-active{% endif %}">Контрагенты</a>
             </div>
             {% if back_url %}<a href="#" hx-get="{{ back_url }}" hx-target="#pk-ops-body" class="pk-btn"><span class="material-symbols-outlined">arrow_back</span>Все контрагенты</a>{% endif %}
+            {% if rows or cps %}<a href="{{ xlsx_url }}" class="pk-btn pk-btn-excel"><span class="material-symbols-outlined">download</span>Excel — операции и контрагенты</a>{% endif %}
             {% if rows or cps %}<a href="{{ csv_url }}" class="pk-btn"><span class="material-symbols-outlined">download</span>CSV{% if view == 'cp' %} — контрагенты{% else %} — все операции{% endif %} ({{ count|unlocalize }})</a>{% endif %}
         </div>
     </div>

@@ -2,54 +2,98 @@
 {% load l10n %}
 
 {% block content %}
-<div class="pk-cf-page">
+<div class="pk-cf-page" hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'>
     <div class="pk-cf-toolbar">
         <div class="pk-seg">
             {% for y in years %}
-                <a href="?y={{ y|unlocalize }}" class="pk-seg-item{% if year == y|unlocalize|stringformat:'s' %} pk-seg-active{% endif %}">{{ y|unlocalize }}</a>
+                <a href="?y={{ y|unlocalize }}&m={{ mode }}" class="pk-seg-item{% if year == y|unlocalize|stringformat:'s' %} pk-seg-active{% endif %}">{{ y|unlocalize }}</a>
             {% endfor %}
-            <a href="?" class="pk-seg-item{% if not year %} pk-seg-active{% endif %}">Весь период</a>
+            <a href="?m={{ mode }}" class="pk-seg-item{% if not year %} pk-seg-active{% endif %}">Весь период</a>
+        </div>
+        <div class="pk-seg">
+            <a href="?{{ q_year }}&m=cp" class="pk-seg-item{% if mode == 'cp' %} pk-seg-active{% endif %}">По контрагентам</a>
+            <a href="?{{ q_year }}&m=pay" class="pk-seg-item{% if mode == 'pay' %} pk-seg-active{% endif %}">По платежам</a>
         </div>
     </div>
 
     <div class="pk-card pk-cf-card">
         <div class="pk-cf-actions">
-            <span class="pk-cf-hint">Платежи по ДДС, которые попали в «Общие расходы». «+ правило» — отнести к подразделению: контрагент и статья уже подставлены. После правок — «P&amp;L: пересчитать».</span>
-            <span class="pk-cf-hint">Итого: {{ total }}</span>
+            <span class="pk-cf-hint">
+                Платежи, для которых подразделение не определилось (нет ручного выбора, правила, названия магазина в назначении и подразделения у статьи) — сейчас они в «Не распределено».
+                {% if mode == 'cp' %}Выберите подразделение — сразу создаётся правило «контрагент + статья» (с галочкой — по всем статьям контрагента), строка уходит из списка.{% else %}Выберите подразделение — оно сохраняется для этого платежа.{% endif %}
+                Расход общий по сути — выберите «Общие расходы», и он тоже уйдёт из контроля. Итоги отчёта — после «P&amp;L: пересчитать» или обновления страницы отчёта.
+            </span>
+            <span class="pk-cf-hint">Платежей: {{ count|unlocalize }} · итого: {{ total }}</span>
+            <a href="{{ xlsx_url }}" class="pk-btn pk-btn-excel"><span class="material-symbols-outlined">download</span>Excel</a>
             <a href="{{ rules_url }}" class="pk-btn"><span class="material-symbols-outlined">rule</span>Все правила</a>
         </div>
         <div class="pk-cf-scroll">
-            <table class="pk-mini-table">
-                <thead>
-                    <tr>
-                        <th>Статья ДДС · счёт P&amp;L</th>
-                        <th>Контрагент</th>
-                        <th>ИНН</th>
-                        <th class="pk-num">Платежей</th>
-                        <th>Последний</th>
-                        <th class="pk-num">Сумма без НДС, ₽</th>
-                        <th></th>
-                    </tr>
-                </thead>
-                <tbody>
-                    {% for r in rows %}
+            {% if mode == 'cp' %}
+                <table class="pk-mini-table">
+                    <thead>
                         <tr>
-                            <td><span class="pk-cf-code">{{ r.cf_code }}</span> {{ r.group_name }}</td>
-                            <td>{{ r.cp_name|default:"—" }}</td>
-                            <td>{{ r.cp_inn }}</td>
-                            <td class="pk-num">{{ r.n|unlocalize }}</td>
-                            <td>{{ r.last|date:"m.Y" }}</td>
-                            <td class="pk-num">{{ r.cell }}</td>
-                            <td style="white-space:nowrap">
-                                <a href="{{ r.add_url }}" class="pk-cf-link" target="_blank" rel="noopener">+ правило</a>
-                                {% if r.cp_add_url %} · <a href="{{ r.cp_add_url }}" class="pk-cf-link" target="_blank" rel="noopener" title="Все платежи контрагента, по любой статье">весь контрагент</a>{% endif %}
-                            </td>
+                            <th>Статья ДДС · счёт P&amp;L</th>
+                            <th>Контрагент</th>
+                            <th>ИНН</th>
+                            <th class="pk-num">Платежей</th>
+                            <th>Последний</th>
+                            <th class="pk-num">Сумма без НДС, ₽</th>
+                            <th>Подразделение</th>
                         </tr>
-                    {% empty %}
-                        <tr><td colspan="7" class="pk-dd-empty">Всё распределено</td></tr>
-                    {% endfor %}
-                </tbody>
-            </table>
+                    </thead>
+                    <tbody>
+                        {% for r in groups %}
+                            <tr id="{{ r.rid }}">
+                                <td><span class="pk-cf-code">{{ r.cf_code }}</span> {{ r.group_name }}</td>
+                                <td>{{ r.cp_name|default:"—" }}</td>
+                                <td>{{ r.cp_inn }}</td>
+                                <td class="pk-num">{{ r.n|unlocalize }}</td>
+                                <td>{{ r.last|date:"m.Y" }}</td>
+                                <td class="pk-num">{{ r.cell }}</td>
+                                <td class="pk-pl-dept">
+                                    {% if can_edit and r.has_cp %}
+                                        <form hx-post="{{ assign_url }}" hx-trigger="change from:find select" hx-target="#{{ r.rid }}" hx-swap="outerHTML">
+                                            <input type="hidden" name="inn" value="{{ r.cp_inn }}">
+                                            <input type="hidden" name="cf" value="{{ r.cf_code }}">
+                                            <select name="dept" class="pk-select pk-pl-dept-select">
+                                                <option value="">— выбрать —</option>
+                                                {% for pk, name, color in departments %}<option value="{{ pk|unlocalize }}">{% if color %}● {% endif %}{{ name }}</option>{% endfor %}
+                                            </select>
+                                            <div class="pk-mini-note"><label title="Правило на все статьи этого контрагента"><input type="checkbox" name="all" value="1"> по всем статьям</label></div>
+                                        </form>
+                                    {% elif not r.has_cp %}
+                                        <span class="pk-mini-note">нет в контрагентах — по платежам</span>
+                                    {% endif %}
+                                </td>
+                            </tr>
+                        {% empty %}
+                            <tr><td colspan="7" class="pk-dd-empty">Всё распределено</td></tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            {% else %}
+                <table class="pk-mini-table">
+                    <thead>
+                        <tr>
+                            <th>Месяц</th>
+                            <th>Подразделение</th>
+                            <th>Счёт</th>
+                            <th>Источник</th>
+                            <th>Контрагент / основание</th>
+                            <th class="pk-num">НДС, ₽</th>
+                            <th class="pk-num">Сумма без НДС, ₽</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for r in rows %}
+                            {% include "pl/ops_row.html" %}
+                        {% empty %}
+                            <tr><td colspan="7" class="pk-dd-empty">Всё распределено</td></tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            {% endif %}
+            {% if count > limit %}<div class="pk-mini-note" style="padding:8px 12px">Показаны {{ limit }} крупнейших — остальные в Excel или после разноски этих.</div>{% endif %}
         </div>
     </div>
 </div>

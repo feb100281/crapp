@@ -201,20 +201,29 @@ class DashboardAdmin(AppModelAdmin):
         return response
 
 
+CASH_BANK = "Касса"  # касса 50.01 в витрине идёт с bank_name «Касса»
+
+
 def stale_status(on_date, flt: dict, closing: float | None = None) -> dict:
-    """Плашка «выписки устарели / актуальны» на дату (с учётом фильтра счетов)."""
+    """Плашка «выписки устарели / актуальны» на дату (с учётом фильтра счетов). Касса — отдельной строкой."""
     from ..models import CashBalance
 
-    stale = list(
+    rows = list(
         CashBalance.objects.filter(date=on_date, stale=True, **flt)
         .order_by("stmt_to")
         .values("account_name", "bank_name", "stmt_to", "eb_rub")
     )
+    cash = [r for r in rows if r["bank_name"] == CASH_BANK]
+    stale = [r for r in rows if r["bank_name"] != CASH_BANK]
+    note = (f"Касса загружена по {cash[0]['stmt_to']:%d.%m.%Y} — дальше остаток кассы по последней карточке 1С"
+            if cash and cash[0]["stmt_to"] else "")
+
     if not stale:
         return {
             "tone": "ok",
             "icon": "verified",
-            "title": f"Выписки актуальны по всем счетам на {on_date:%d.%m.%Y}",
+            "title": f"Выписки актуальны по всем {'банковским ' if cash else ''}счетам на {on_date:%d.%m.%Y}",
+            "note": note,
         }
 
     stale_rub = sum(r["eb_rub"] or 0 for r in stale)
@@ -231,4 +240,5 @@ def stale_status(on_date, flt: dict, closing: float | None = None) -> dict:
              money(r["eb_rub"]) + " ₽")
             for r in stale
         ],
+        "note": note,
     }

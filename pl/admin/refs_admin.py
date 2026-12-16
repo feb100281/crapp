@@ -14,16 +14,152 @@ from core.admins.base_admin import AppModelAdmin
 from dashboard.admin.common import money_cell
 
 from ..models import (
-    CFPLMap, Committent, Department, Employee, ImportedFile, IncomeLine, Intermediary, PayrollLine, SaleLine, VatRate,
+    Accrual, AllocRule, CFPLMap, City, Committent, PLSettings, Department, Employee, ImportedFile, IncomeLine, Intermediary, PayrollLine, SaleLine, VatRate,
 )
 
 
+def rebuild_pl(request):
+    """Кнопка «Пересчитать P&L» на страницах настроек: пересобрать витрину сразу."""
+    from django.contrib import messages
+    from django.shortcuts import redirect
+
+    from ..services.build import build
+
+    try:
+        st = build(lambda *a: None)
+        messages.success(request, f"P&L пересчитан: строк {st['rows']}. "
+                                  f"Подразделения и привязки применены.")
+    except Exception as e:  # noqa: BLE001 — показать причину на странице
+        messages.error(request, f"P&L не пересчитан: {e}")
+    return redirect(request.META.get("HTTP_REFERER") or "admin:pl_plline_changelist")
+
+
+class RebuildMixin:
+    @action(description="Пересчитать P&L", url_path="rebuild-pl", icon="refresh",
+            variant=ActionVariant.PRIMARY)
+    def rebuild_pl(self, request):
+        return rebuild_pl(request)
+
+
 @admin.register(Department)
-class DepartmentAdmin(AppModelAdmin):
-    list_display = ("name", "is_store", "sort", "employees_n", "is_active")
-    list_editable = ("is_store", "sort", "is_active")
-    search_fields = ("name", "aliases")
-    fields = ("name", "is_store", "sort", "is_active", "aliases")
+class DepartmentAdmin(RebuildMixin, AppModelAdmin):
+    actions_list = ["match_1c_link", "rebuild_pl"]
+
+    def get_urls(self):
+        from django.urls import path
+
+        return [
+            path("match-1c/", self.admin_site.admin_view(self.match_1c_view), name="pl_department_match_1c"),
+            *super().get_urls(),
+        ]
+
+    @action(description="Подразделения из 1С", url_path="match-1c-link", icon="sync_alt")
+    def match_1c_link(self, request):
+        from django.shortcuts import redirect
+        from django.urls import reverse
+
+        return redirect(reverse("admin:pl_department_match_1c"))
+
+    def match_1c_view(self, request):
+        """Подразделения из ведомостей 1С → наши. Выбор дописывает название 1С в «Другие написания»."""
+        from django.contrib import messages
+        from django.core.exceptions import PermissionDenied
+        from django.db.models import Sum
+        from django.shortcuts import redirect
+        from django.template.response import TemplateResponse
+
+        from ..models import FileKind, PayrollLine, split_aliases
+        from ..services.build import Depts1C, rebuild_safe
+
+        if not self.has_view_or_change_permission(request):
+            raise PermissionDenied
+        if request.method == "POST":
+            if not self.has_change_permission(request):
+                raise PermissionDenied
+            from ..services.build import _squash, clean_dept_1c
+
+            done = []
+            known = Depts1C()
+            for key, value in request.POST.items():
+                if not key.startswith("map_") or not value:
+                    continue
+                name = request.POST.get("name_" + key[4:], "")
+                if not name:
+                    continue
+                old = known.find(name)
+                if value == "new":
+                    dept, _ = Department.objects.get_or_create(name=clean_dept_1c(name)[:100] or name[:100])
+                else:
+                    dept = Department.objects.filter(pk=int(value)).first() if value.isdigit() else None
+                    if not dept:
+                        continue
+                if old and old.pk == dept.pk:
+                    continue
+                if old:
+                    # убрать написание у прежнего подразделения (своё название подразделения не трогаем)
+                    key_old = _squash(clean_dept_1c(name))
+                    keep = [a for a in split_aliases(old.aliases) if _squash(clean_dept_1c(a)) != key_old]
+                    if len(keep) != len(split_aliases(old.aliases)):
+                        old.aliases = "\n".join(keep)
+                        old.save(update_fields=["aliases"])
+                    elif _squash(clean_dept_1c(old.name)) == key_old:
+                        messages.warning(request, f"«{name}» совпадает с названием подразделения «{old.name}» — "
+                                                  f"сначала переименуйте его")
+                        continue
+                if name not in split_aliases(dept.aliases) and name != dept.name:
+                    dept.aliases = "\n".join([*split_aliases(dept.aliases), name])
+                    dept.save(update_fields=["aliases"])
+                done.append(f"{name} → {dept.name}")
+            if done:
+                msg = rebuild_safe()
+                messages.success(request, "Сопоставлено: " + "; ".join(done) + ". " + msg)
+            return redirect(request.path)
+
+        known = Depts1C()
+        rows = []
+        qs = (PayrollLine.objects.exclude(dept_1c="").filter(kind=FileKind.PAYROLL)
+              .values_list("dept_1c").annotate(s=Sum("amount")).order_by("-s"))
+        for i, (name, total) in enumerate(qs):
+            d = known.find(name)
+            rows.append({"i": i, "name": name, "total": total or 0, "dept": d,
+                         "total_txt": f"{total or 0:,.0f}".replace(",", "\u00a0")})
+        rows.sort(key=lambda r: (r["dept"] is not None, -r["total"]))
+        return TemplateResponse(request, "pl/match_1c.html", {
+            **self.admin_site.each_context(request),
+            "title": "Подразделения из 1С",
+            "opts": self.model._meta,
+            "rows": rows,
+            "departments": list(Department.objects.filter(is_active=True).values_list("pk", "name")),
+            "unknown": sum(1 for r in rows if not r["dept"]),
+        })
+    list_display = ("swatch", "name", "city", "color", "aliases_list", "match_in_text", "is_store", "sort",
+                    "employees_n", "is_active")
+    list_display_links = ("name",)
+    list_editable = ("city", "color", "match_in_text", "is_store", "sort", "is_active")
+    list_filter = (("city", RelatedDropdownFilter), "is_store", "is_active")
+    search_fields = ("name", "aliases", "city__name")
+    fields = ("name", "city", "color", "aliases", "match_in_text", "is_store", "sort", "is_active")
+
+    def formfield_for_dbfield(self, db_field, request, **kwargs):
+        # написания — простой текст по строкам, без редактора с HTML
+        if db_field.name == "aliases":
+            from unfold.widgets import UnfoldAdminTextareaWidget
+
+            kwargs["widget"] = UnfoldAdminTextareaWidget(attrs={"rows": 5})
+            return db_field.formfield(**kwargs)
+        return super().formfield_for_dbfield(db_field, request, **kwargs)
+
+    @admin.display(description="")
+    def swatch(self, obj):
+        if not obj.color:
+            return ""
+        return format_html('<span class="pk-dept-dot" style="background:{}"></span>', obj.color)
+
+    @admin.display(description="Другие написания")
+    def aliases_list(self, obj):
+        from ..models import split_aliases
+
+        return ", ".join(split_aliases(obj.aliases))
 
     def get_queryset(self, request):
         return super().get_queryset(request).annotate(_emp=Count("employees"))
@@ -31,6 +167,163 @@ class DepartmentAdmin(AppModelAdmin):
     @admin.display(description="Сотрудников", ordering="_emp")
     def employees_n(self, obj):
         return obj._emp or ""
+
+
+@admin.register(PLSettings)
+class PLSettingsAdmin(RebuildMixin, AppModelAdmin):
+    """Одна запись: из списка сразу в карточку."""
+
+    actions_list = ["rebuild_pl"]
+    fields = ("cost_source", "cost_method", "alloc_base")
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    def changelist_view(self, request, extra_context=None):
+        from django.shortcuts import redirect
+        from django.urls import reverse
+
+        return redirect(reverse("admin:pl_plsettings_change", args=[PLSettings.get().pk]))
+
+    def response_change(self, request, obj):
+        from django.contrib import messages
+        from django.shortcuts import redirect
+
+        from ..services.build import rebuild_safe
+
+        messages.success(request, "Настройки сохранены. " + rebuild_safe())
+        return redirect(request.path)
+
+
+def _pl_accounts():
+    from gl.models import GLAccount
+
+    return GLAccount.objects.filter(section__gte=20)
+
+
+@admin.register(AllocRule)
+class AllocRuleAdmin(RebuildMixin, AppModelAdmin):
+    """Исключения из общей базы распределения (общая база — в «Настройках P&L»)."""
+
+    actions_list = ["rebuild_pl"]
+    list_display = ("account", "base", "note")
+    list_editable = ("base",)
+    fields = ("account", "base", "note")
+    autocomplete_fields = ()
+
+    def formfield_for_foreignkey(self, db_field, request, **kwargs):
+        if db_field.name == "account":
+            kwargs["queryset"] = _pl_accounts()
+        return super().formfield_for_foreignkey(db_field, request, **kwargs)
+
+    def changelist_view(self, request, extra_context=None):
+        from django.contrib import messages
+
+        messages.info(request, f"Общие расходы распределяются «{PLSettings.get().get_alloc_base_display().lower()}» "
+                               f"(Настройки P&L). Здесь — исключения для отдельных счетов или групп: правило группы "
+                               f"действует на все её подсчета. После изменений — «Пересчитать P&L».")
+        return super().changelist_view(request, extra_context)
+
+
+@admin.register(Accrual)
+class AccrualAdmin(RebuildMixin, AppModelAdmin):
+    actions_list = ["rebuild_pl"]
+    list_display = ("name", "account", "department", "amount_display", "period_display", "monthly_display",
+                    "cf_item", "is_active")
+    list_editable = ("is_active",)
+    list_filter = ("is_active",)
+    search_fields = ("name", "note")
+    actions = ["copy_next_year"]
+    fieldsets = (
+        (None, {"fields": ("name", ("amount", "is_income"), ("date_from", "date_to"), "account", "department")}),
+        ("Чтобы не задвоить", {"fields": ("cf_item",),
+                               "description": "Статья ДДС, по которой идут фактические оплаты. Её режим станет "
+                                              "«Из начислений»: оплаты останутся в ДДС, а в P&L — только начисление."}),
+        (None, {"fields": ("is_active", "note")}),
+    )
+
+    def formfield_for_foreignkey(self, db_field, request, **kwargs):
+        if db_field.name == "account":
+            kwargs["queryset"] = _pl_accounts().order_by("code")
+        if db_field.name == "cf_item":
+            from treasury.models.cf_item_model import CFItem
+
+            kwargs["queryset"] = CFItem.objects.filter(children__isnull=True).order_by("code")
+        return super().formfield_for_foreignkey(db_field, request, **kwargs)
+
+    def save_model(self, request, obj, form, change):
+        from django.contrib import messages
+
+        super().save_model(request, obj, form, change)
+        if obj.cf_item_id:
+            m = CFPLMap.objects.filter(cf_item_id=obj.cf_item_id).first()
+            if m and m.mode != "ACCRUAL":
+                m.mode, m.fallback_account = "ACCRUAL", None
+                m.note = f"Равномерное начисление: {obj.name}"[:300]
+                m.save()
+                messages.info(request, f"Статья {obj.cf_item.code} «{obj.cf_item.name}» переведена в режим "
+                                       f"«Из начислений» — её оплаты в P&L больше не попадают.")
+        messages.warning(request, "Чтобы начисление появилось в отчёте — «Пересчитать P&L».")
+
+    @admin.action(description="Копировать на следующий год")
+    def copy_next_year(self, request, queryset):
+        import calendar
+        import re
+
+        from django.contrib import messages
+
+        def shift(d):
+            y = d.year + 1
+            return d.replace(year=y, day=min(d.day, calendar.monthrange(y, d.month)[1]))
+
+        made, skipped = [], 0
+        for a in queryset:
+            d1, d2 = shift(a.date_from), shift(a.date_to)
+            if Accrual.objects.filter(account=a.account, department=a.department, date_from=d1,
+                                      name__iregex=re.escape(re.sub(r"\b(19|20)\d{2}\b", "", a.name).strip())
+                                      ).exists():
+                skipped += 1
+                continue
+            name = re.sub(r"\b((?:19|20)\d{2})\b", lambda m: str(int(m.group(1)) + 1), a.name)
+            if name == a.name:
+                name = f"{a.name} {d1.year}"
+            made.append(Accrual.objects.create(
+                name=name[:200], account=a.account, department=a.department, amount=a.amount,
+                is_income=a.is_income, date_from=d1, date_to=d2, cf_item=a.cf_item, is_active=a.is_active,
+                note=a.note,
+            ))
+        if made:
+            messages.success(request, f"Скопировано: {len(made)} — {', '.join(m.name for m in made)}. "
+                                      f"Суммы взяты прежние: исправьте, где сбор за год другой, "
+                                      f"и нажмите «Пересчитать P&L».")
+        if skipped:
+            messages.warning(request, f"Пропущено {skipped}: на следующий год такое начисление уже есть.")
+
+    @admin.display(description="Сумма", ordering="amount")
+    def amount_display(self, obj):
+        return money_cell(float(obj.amount) * (1 if obj.is_income else -1))
+
+    @admin.display(description="Период", ordering="date_from")
+    def period_display(self, obj):
+        return f"{obj.date_from:%m.%Y} – {obj.date_to:%m.%Y} · {len(obj.months())} мес."
+
+    @admin.display(description="В месяц")
+    def monthly_display(self, obj):
+        return money_cell(obj.monthly() * (1 if obj.is_income else -1))
+
+
+@admin.register(City)
+class CityAdmin(AppModelAdmin):
+    list_display = ("name", "sort", "departments_list")
+    list_editable = ("sort",)
+    search_fields = ("name",)
+
+    @admin.display(description="Подразделения")
+    def departments_list(self, obj):
+        return ", ".join(obj.departments.values_list("name", flat=True))
 
 
 @admin.register(VatRate)
@@ -51,17 +344,138 @@ class ModeFilter(admin.SimpleListFilter):
         return queryset.filter(mode=self.value()) if self.value() else queryset
 
 
+NEW_NOTE = "Новая статья"      # ставит seed.ensure_maps для статьи без привязки
+
+
+def _cf_turnover() -> dict[str, float]:
+    """Оборот ДДС по подстатьям за 12 месяцев (витрина ДДС, без остатков и переоценки)."""
+    from datetime import date, timedelta
+
+    from dashboard.models import CashFlow
+
+    since = date.today() - timedelta(days=365)
+    try:
+        rows = (CashFlow.objects.filter(date__gte=since).exclude(source__in=("OPENING", "FX"))
+                .exclude(cf_code__isnull=True).values("cf_code").annotate(s=Sum("amount_rub")))
+        return {r["cf_code"]: r["s"] or 0.0 for r in rows}
+    except Exception:  # noqa: BLE001 — витрина ещё не собрана
+        return {}
+
+
+def _group_ids() -> set:
+    from gl.models import GLAccount
+
+    return set(GLAccount.objects.filter(section__gte=20, children__isnull=False).values_list("pk", flat=True))
+
+
+def _map_state(obj, turnover: float, groups: set | None = None) -> str:
+    """ok / accrual / none / idle / noacc / new — как статья попадает в P&L."""
+    if obj.mode == "NONE":
+        # вне P&L по смыслу — инвестиционные, финансовые и технические статьи; проверяем только операционные
+        return "none" if turnover and (obj.cf_item.code or "").startswith("1") else "idle"
+    if obj.mode == "PL" and not obj.account_id:
+        return "noacc"
+    if (obj.note or "").startswith(NEW_NOTE):
+        return "new"
+    if obj.mode == "PL" and obj.account_id in (groups if groups is not None else _group_ids()):
+        return "group"
+    return "accrual" if obj.mode == "ACCRUAL" else "ok"
+
+
+STATE_BADGE = {
+    "ok": ("в P&L", "success", "check"),
+    "accrual": ("из начислений 1С", "info", "description"),
+    "idle": ("не в P&L", "gray", None),
+    "none": ("не в P&L · есть оплаты", "danger", "error"),
+    "noacc": ("не выбран счёт", "danger", "error"),
+    "new": ("новая — проверьте счёт", "warning", "fiber_new"),
+    "group": ("в P&L · «прочее» группы", "info", "subdirectory_arrow_right"),
+}
+
+
+class MapStateFilter(admin.SimpleListFilter):
+    title = "Проверить"
+    parameter_name = "state"
+
+    def lookups(self, request, model_admin):
+        return [("problem", "Требует внимания"), ("group", "На счёте-группе («прочее»)"), ("none", "Не в P&L, но есть оплаты"),
+                ("noacc", "Не выбран счёт"), ("new", "Новые статьи"), ("idle", "Не в P&L, оплат нет")]
+
+    def queryset(self, request, queryset):
+        if not self.value():
+            return queryset
+        want = {"none", "noacc", "new"} if self.value() == "problem" else {self.value()}
+        turnover, groups = _cf_turnover(), _group_ids()
+        ids = [m.pk for m in queryset.select_related("cf_item")
+               if _map_state(m, turnover.get(m.cf_item.code, 0.0), groups) in want]
+        return queryset.filter(pk__in=ids)
+
+
 @admin.register(CFPLMap)
-class CFPLMapAdmin(AppModelAdmin):
-    list_display = ("cf_code", "cf_name", "mode", "account", "fallback_account", "with_vat", "department", "note")
+class CFPLMapAdmin(RebuildMixin, AppModelAdmin):
+    actions_list = ["rebuild_pl"]
+    list_display = ("cf_code", "cf_name", "state_display", "turnover_display", "mode", "account",
+                    "fallback_account", "with_vat", "department", "note")
     list_editable = ("mode", "account", "fallback_account", "with_vat", "department")
-    list_filter = (ModeFilter, ("account", RelatedDropdownFilter))
+    list_filter = (MapStateFilter, ModeFilter, ("account", RelatedDropdownFilter))
+    actions = ["mark_checked"]
+
+    @admin.action(description="Счёт проверен — снять метку «новая»")
+    def mark_checked(self, request, queryset):
+        from django.contrib import messages
+
+        n = queryset.filter(note__startswith=NEW_NOTE).update(note="")
+        messages.success(request, f"Метка «новая» снята: {n}.")
+
+    def changelist_view(self, request, extra_context=None):
+        from django.contrib import messages
+
+        from ..services.seed import ensure_maps
+
+        created = ensure_maps()          # новые статьи ДДС появляются здесь сразу
+        if created:
+            messages.warning(request, f"Добавлены новые статьи ДДС: {created}. По умолчанию они в «Прочих "
+                                      f"расходах / доходах» — выберите счёт P&L и сохраните.")
+        self._turnover = _cf_turnover()
+        self._groups = _group_ids()
+        if request.method == "GET" and not request.GET.get("state"):
+            bad = [m for m in self.get_queryset(request)
+                   if _map_state(m, self._turnover.get(m.cf_item.code, 0.0), self._groups)
+                   in ("none", "noacc", "new")]
+            fresh = [m for m in bad if (m.note or "").startswith(NEW_NOTE)]
+            if fresh:
+                messages.warning(request, "Новые статьи ДДС: " + ", ".join(
+                    f"{m.cf_item.code} {m.cf_item.name} → {m.account or 'счёт не выбран'}" for m in fresh[:8])
+                    + ". Проверьте счёт, затем отметьте их и выберите действие «Счёт проверен».")
+            if bad:
+                messages.warning(request, format_html(
+                    "Требуют внимания {} операционных статей ДДС: есть оплаты за год, но в P&L они не попадают "
+                    "или счёт не выбран / не проверен. <a href=\"?state=problem\" class=\"underline\">Показать</a>", len(bad)))
+        return super().changelist_view(request, extra_context)
+
+    def _turn(self, obj) -> float:
+        return getattr(self, "_turnover", {}).get(obj.cf_item.code, 0.0)
+
+    @admin.display(description="В P&L")
+    def state_display(self, obj):
+        from core.admins.badges import Badge
+
+        label, style, icon = STATE_BADGE[_map_state(obj, self._turn(obj), getattr(self, "_groups", None))]
+        return Badge(label, icon, style).badge
+
+    @admin.display(description="Оплаты за 12 мес, ₽")
+    def turnover_display(self, obj):
+        return money_cell(self._turn(obj)) if self._turn(obj) else ""
     search_fields = ("cf_item__code", "cf_item__name", "note")
     list_per_page = 200
     ordering = ("cf_item__code",)
 
     def has_add_permission(self, request):
         return False        # строки создаются сами под каждую статью ДДС (при пересчёте P&L)
+
+    def get_queryset(self, request):
+        # статьи с подстатьями не показываем: в ДДС разносится только на подстатьи
+        return super().get_queryset(request).select_related("cf_item").filter(cf_item__children__isnull=True)
 
     @admin.display(description="Код", ordering="cf_item__code")
     def cf_code(self, obj):
@@ -84,12 +498,14 @@ class CFPLMapAdmin(AppModelAdmin):
         if db_field.name in ("account", "fallback_account"):
             from gl.models import GLAccount
 
-            kwargs["queryset"] = GLAccount.objects.filter(section__gte=20).exclude(children__isnull=False)
+            # группы тоже: иначе у статьи на группе поле пустое и при сохранении счёт стирается
+            kwargs["queryset"] = GLAccount.objects.filter(section__gte=20).order_by("code")
         return super().formfield_for_foreignkey(db_field, request, **kwargs)
 
 
 @admin.register(Intermediary)
-class IntermediaryAdmin(AppModelAdmin):
+class IntermediaryAdmin(RebuildMixin, AppModelAdmin):
+    actions_list = ["rebuild_pl"]
     list_display = ("name", "match_field", "pattern", "percent", "date_from", "date_to", "sales_n", "is_active", "note")
     list_editable = ("percent", "is_active")
     fields = ("name", "match_field", "pattern", "percent", "date_from", "date_to", "is_active", "note")
@@ -118,7 +534,7 @@ class NoPctFilter(admin.SimpleListFilter):
 
 
 @admin.register(Committent)
-class CommittentAdmin(AppModelAdmin):
+class CommittentAdmin(RebuildMixin, AppModelAdmin):
     list_filter = (NoPctFilter, "is_active")
     list_display = ("title_display", "inn", "pct_status", "percent", "date_from", "date_to", "sales_n", "revenue",
                     "commission_cell", "is_active", "note")
@@ -129,7 +545,7 @@ class CommittentAdmin(AppModelAdmin):
     readonly_fields = ("name",)
     autocomplete_fields = ("cp",)
     list_per_page = 200
-    actions_list = ["export_xlsx", "upload_xlsx"]
+    actions_list = ["export_xlsx", "upload_xlsx", "rebuild_pl"]
 
     def get_queryset(self, request):
         return super().get_queryset(request).select_related("cp").annotate(
@@ -249,10 +665,11 @@ class NoDeptFilter(admin.SimpleListFilter):
 
 
 @admin.register(Employee)
-class EmployeeAdmin(AppModelAdmin):
-    list_display = ("name", "position", "department", "last_period", "accrued")
+class EmployeeAdmin(RebuildMixin, AppModelAdmin):
+    actions_list = ["rebuild_pl"]
+    list_display = ("name", "position", "dept_payroll", "department", "last_period", "accrued")
     list_editable = ("department",)
-    list_filter = (NoDeptFilter, ("department", RelatedDropdownFilter))
+    list_filter = (("department", RelatedDropdownFilter),)
     search_fields = ("name", "full_name", "position")
     list_per_page = 200
 
@@ -261,6 +678,19 @@ class EmployeeAdmin(AppModelAdmin):
             _sum=Sum("payroll__amount", filter=Q(payroll__kind="PAYROLL")),
             _last=Count("payroll"),
         )
+
+    @admin.display(description="Подразделение по ведомости (последний месяц)")
+    def dept_payroll(self, obj):
+        from ..services.build import Depts1C, clean_dept_1c
+
+        name = (obj.payroll.exclude(dept_1c="").order_by("-period")
+                .values_list("dept_1c", flat=True).first())
+        if not name:
+            return "—"
+        ours = Depts1C().find(name)
+        if ours:
+            return ours.name
+        return format_html('{} <span class="pk-chip pk-chip-bad">не сопоставлено</span>', clean_dept_1c(name))
 
     @admin.display(description="Последний месяц")
     def last_period(self, obj):
@@ -299,22 +729,25 @@ class EstFilter(admin.SimpleListFilter):
 
     def lookups(self, request, model_admin):
         return [
-            ("1", "Нет в 1С — оценена"),
-            ("receipt", "… по приходу"),
-            ("ratio", "… по доле группы"),
-            ("none", "Нет и не оценена"),
+            ("receipt", "По приходу"),
+            ("ratio", "Оценка по доле группы (нет прихода)"),
+            ("1", "Оценка или не найдена"),
+            ("none", "Не найдена"),
         ]
 
     def queryset(self, request, queryset):
+        from django.db.models import Q
+
         v = self.value()
-        if v == "1":
-            return queryset.exclude(est_method="")
+        goods = Q(is_service=False) & ~Q(qty=0) & ~Q(doc_type__startswith="Корректировка")
         if v == "receipt":
             return queryset.filter(est_method="RECEIPT")
         if v == "ratio":
             return queryset.filter(est_method="RATIO")
+        if v == "1":
+            return queryset.filter(goods).exclude(est_method="RECEIPT")
         if v == "none":
-            return queryset.filter(cost_total=0, est_method="", is_service=False).exclude(qty=0)
+            return queryset.filter(goods, est_method="", cost_total=0)
         return queryset
 
 
@@ -336,7 +769,7 @@ def _choices(field):
 
 @admin.register(SaleLine)
 class SaleLineAdmin(ReadOnly):
-    list_display = ("date", "doc_type", "department", "item", "qty", "rev", "rev_net", "cost", "est",
+    list_display = ("date", "doc_type", "department", "item", "qty", "rev", "rev_net", "rc", "est", "cost",
                     "est_note", "fee_cell")
     list_filter = (EstFilter, ("department", RelatedDropdownFilter), _choices("doc_type"), _choices("group"),
                    "is_service", "is_consignment", ("intermediary", RelatedDropdownFilter))
@@ -352,11 +785,16 @@ class SaleLineAdmin(ReadOnly):
     def rev_net(self, o):
         return money_cell(o.revenue_net or 0)
 
-    @admin.display(description="Себестоимость 1С", ordering="cost_total")
+    @admin.display(description="Для сверки: с/с 1С", ordering="cost_total")
     def cost(self, o):
         return money_cell(o.cost_total) if o.cost_total else ""
 
-    @admin.display(description="Оценка", ordering="cost_est")
+    @admin.display(description="С/с по приходу", ordering="rc_net")
+    def rc(self, o):
+        v = o.rc_net + o.rc_duty
+        return money_cell(v) if v else ""
+
+    @admin.display(description="Оценка по группе", ordering="cost_est")
     def est(self, o):
         return money_cell(o.cost_est) if o.cost_est else ""
 
@@ -383,14 +821,18 @@ class IncomeLineAdmin(ReadOnly):
 
 @admin.register(PayrollLine)
 class PayrollLineAdmin(ReadOnly):
-    list_display = ("period", "employee", "dept", "kind", "amount_cell")
-    list_filter = ("kind", ("employee__department", RelatedDropdownFilter))
+    list_display = ("period", "employee", "dept_1c", "dept", "kind", "amount_cell")
+    list_filter = ("kind", "dept_1c", ("employee__department", RelatedDropdownFilter))
     search_fields = ("employee__name",)
     date_hierarchy = "period"
     list_select_related = ("employee__department",)
 
-    @admin.display(description="Подразделение")
+    @admin.display(description="Подразделение (наше)")
     def dept(self, o):
+        from ..services.build import Depts1C
+
+        if o.dept_1c:
+            return Depts1C().find(o.dept_1c) or "не сопоставлено"
         return o.employee.department or "—"
 
     @admin.display(description="Сумма, ₽", ordering="amount")

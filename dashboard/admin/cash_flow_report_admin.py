@@ -795,6 +795,7 @@ class CashFlowReportAdmin(DashboardAdmin):
             "limited": len(groups) > OPS_LIMIT,
             "limit": OPS_LIMIT,
             "csv_url": here(v="cp", export="csv"),
+            "xlsx_url": here(export="xlsx"),
             "kpis": [
                 {"label": "Контрагентов", "value": f"{len(groups):,}".replace(",", " "), "tone": "plain"},
                 {"label": "Операций", "value": f"{sum(x['n'] for x in groups):,}".replace(",", " "),
@@ -871,6 +872,23 @@ class CashFlowReportAdmin(DashboardAdmin):
                     q[k] = v
             return reverse("admin:dashboard_cashflow_ops") + "?" + q.urlencode()
 
+        if g.get("export") == "xlsx":
+            first = qs.first()
+            if g.get("cf") and first:
+                title = f"{first.cf_code} {first.cf_name}"
+            elif g.get("art") and first:
+                title = f"{first.article_code or ''} {first.article_name or 'Без статьи'}".strip()
+            elif first:
+                title = first.activity_name + (" · " + first.direction_name if g.get("dir") else "")
+            else:
+                title = "Операции ДДС"
+            if cp_label:
+                title = f"{title} · {cp_label}"
+            scope = " · ".join(_filters(request).values()) or "все счета"
+            if tools["q"]:
+                scope += f" · поиск «{tools['q']}»"
+            return xlsx_response(_ops_xlsx(qs, title, period, scope), f"ДДС {title} {period}")
+
         if view == "cp":
             return self._ops_by_cp(request, qs, period, here, tools)
 
@@ -933,6 +951,7 @@ class CashFlowReportAdmin(DashboardAdmin):
             "limited": count > OPS_LIMIT,
             "limit": OPS_LIMIT,
             "csv_url": reverse("admin:dashboard_cashflow_ops") + "?" + query.urlencode(),
+            "xlsx_url": here(export="xlsx", cpk=cp_key),
             "kpis": [
                 {"label": "Операций", "value": f"{count:,}".replace(",", " "), "tone": "plain"},
                 kpi("Поступления", inflow, tone="pos"),
@@ -940,3 +959,48 @@ class CashFlowReportAdmin(DashboardAdmin):
                 kpi("Итого", agg["s"] or 0, signed=True),
             ],
         })
+
+
+def _ops_xlsx(qs, title: str, period: str, scope: str):
+    """Операции выборки модалки ДДС: листы «Операции» и «Контрагенты»."""
+    from core.reports.xlsx import Book, Col, Row
+
+    agg = qs.aggregate(s=Sum("amount_rub"), n=Count("id"),
+                       i=Sum("amount_rub", filter=Q(amount_rub__gt=0), default=0),
+                       o=Sum("amount_rub", filter=Q(amount_rub__lt=0), default=0))
+    book = Book(f"ДДС · {title}", subtitle=f"{period} · {scope}", params="₽")
+    book.kpi("Поступления", agg["i"] or 0, period)
+    book.kpi("Выплаты", agg["o"] or 0, period)
+    book.kpi("Итого", agg["s"] or 0, period)
+    book.kpi("Операций", agg["n"] or 0, scope, fmt="#,##0")
+
+    rows = [Row([o.date, o.bank_name or "", o.account_name or "", o.cf_code or "", o.cf_name or "Не разнесено",
+                 o.cp_name or "", o.inn or "", o.description or "", o.currency or "",
+                 o.amount_cur if (o.currency or "RUB") != "RUB" else None, o.amount_rub or 0])
+            for o in qs.order_by("date", "id").iterator(chunk_size=2000)]
+    book.sheet("Операции", "Операции", subtitle=f"{title} · {period} · {scope}").table(
+        [Col("Дата", kind="date", width=11), Col("Банк", width=24), Col("Счёт", width=26),
+         Col("Код", kind="code", width=9), Col("Статья ДДС", width=30), Col("Контрагент", width=34),
+         Col("ИНН", kind="code", width=14), Col("Назначение платежа", width=70, wrap=True),
+         Col("Валюта", kind="code", width=8), Col("Сумма, вал.", kind="money", width=14),
+         Col("Сумма, ₽", kind="money", width=16, total=True)],
+        rows,
+        total=Row(["", "ИТОГО", "", "", "", "", "", "", "", None, agg["s"] or 0], level="total"),
+        freeze_cols=1, autofilter=True,
+    )
+
+    groups = list(qs.values("inn", "cp_name").annotate(
+        n=Count("id"), s=Sum("amount_rub"), last=Max("date"),
+        i=Sum("amount_rub", filter=Q(amount_rub__gt=0), default=0),
+        o=Sum("amount_rub", filter=Q(amount_rub__lt=0), default=0)).order_by())
+    groups.sort(key=lambda x: -abs(x["s"] or 0))
+    book.sheet("Контрагенты", "По контрагентам", subtitle=f"{title} · {period} · {scope}").table(
+        [Col("Контрагент", width=44), Col("ИНН", kind="code", width=14), Col("Операций", kind="int", width=10),
+         Col("Поступления, ₽", kind="money", width=16), Col("Выплаты, ₽", kind="money", width=16),
+         Col("Итого, ₽", kind="money", width=16, total=True), Col("Последняя", kind="date", width=12)],
+        [Row([x["cp_name"] or "Без контрагента", x["inn"] or "", x["n"], x["i"] or 0, x["o"] or 0,
+              x["s"] or 0, x["last"]]) for x in groups],
+        total=Row(["ИТОГО", "", agg["n"] or 0, agg["i"] or 0, agg["o"] or 0, agg["s"] or 0, None], level="total"),
+        autofilter=True,
+    )
+    return book

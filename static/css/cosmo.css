@@ -424,3 +424,17 @@ html.dark .pm-cb { accent-color: #8193D9; }
 .model-cfplmap #result_list td.field-mode select { min-width: 230px; }
 .model-cfplmap #result_list td.field-account select { min-width: 300px; }
 .model-cfplmap #result_list td.field-fallback_account select { min-width: 260px; }
+/* P&L: подразделение платежа в окне строк */
+.pk-pl-dept { min-width: 190px; }
+.pk-pl-dept-select { width: 100%; font-size: 12.5px; padding: 3px 6px; }
+.pk-pl-dept label { cursor: pointer; white-space: nowrap; }
+.pk-pl-flash { color: var(--color-pk-rise); }
+/* P&L: цвет подразделения */
+.pk-dept-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; vertical-align: -1px; }
+.pk-pl-dept-select.pk-dept-on { border-left: 4px solid var(--dept); color: var(--dept); font-weight: 600;
+    background-color: color-mix(in srgb, var(--dept) 10%, transparent); }
+.pk-dept-chip.pk-dept-on { display: inline-block; padding: 2px 8px; border-radius: 4px; border-left: 3px solid var(--dept);
+    color: var(--dept); font-weight: 600; background: color-mix(in srgb, var(--dept) 10%, transparent); }
+.model-department #result_list td.field-city select { min-width: 170px; }
+.model-department #result_list td.field-color select { min-width: 140px; }
+.model-employee #result_list td.field-department select { min-width: 200px; }

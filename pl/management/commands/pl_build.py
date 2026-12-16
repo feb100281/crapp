@@ -26,16 +26,23 @@ def report(stats: dict, log) -> None:
         log(f"  в т.ч. товары комитентов (в P&L только комиссия): {_m(s['consignment_revenue'])} ₽")
         if s.get("consignment_no_pct"):
             log(f"  ВНИМАНИЕ: у комитентов без % продажи на {_m(s['consignment_no_pct'])} ₽ — "
-                f"вознаграждение оценено (выручка − себестоимость 1С)")
-    est = s.get("est_RECEIPT", 0) + s.get("est_RATIO", 0)
-    if est:
-        log(f"  себестоимость оценена: {int(s.get('est_rows', 0))} строк на {_m(est)} ₽ "
-            f"(по приходу {_m(s.get('est_RECEIPT', 0))}, по доле группы {_m(s.get('est_RATIO', 0))})")
+                f"вознаграждение оценено (выручка − цена комитента)")
+    log(f"  себестоимость: {s.get('cost_source', '')}; {str(s.get('cost_method', '')).lower()}")
+    if s.get("rc"):
+        log(f"  по приходам: {int(s.get('rc_rows', 0))} строк на {_m(s['rc'])} ₽")
+    if s.get("est_RATIO"):
+        log(f"  оценка по доле группы (прихода нет): {int(s.get('est_rows', 0))} строк на {_m(s['est_RATIO'])} ₽")
     if s.get("no_cost_rows"):
-        log(f"  ВНИМАНИЕ: не удалось оценить себестоимость в {int(s['no_cost_rows'])} строках")
+        log(f"  ВНИМАНИЕ: не удалось определить себестоимость в {int(s['no_cost_rows'])} строках")
     log(f"Зарплата: начислено {_m(p.get('PAYROLL', 0))} ₽, взносы {_m(p.get('CONTRIB', 0))} ₽")
+    if p.get("unknown_dept"):
+        from ...services.build import unknown_payroll_depts
+
+        names = ", ".join(n for n, _ in unknown_payroll_depts())
+        log(f"  ВНИМАНИЕ: не распознаны подразделения из ведомостей ({names}) — начислено {_m(p['unknown_dept'])} ₽ "
+            f"ушло в «Не распределено». Сопоставьте: Справочники → Подразделения → «Подразделения из 1С»")
     if p.get("no_dept"):
-        log(f"  ВНИМАНИЕ: {_m(p['no_dept'])} ₽ у сотрудников без подразделения — ушло в «Общие расходы»")
+        log(f"  ВНИМАНИЕ: {_m(p['no_dept'])} ₽ у сотрудников без подразделения — ушло в «Не распределено»")
     if b.get("payroll_cash"):
         log(f"Зарплата по оплате (месяцы без ведомостей): {_m(-b['payroll_cash'])} ₽")
     log(f"Банк и касса в P&L: {_m(b.get('bank', 0))} ₽ без НДС, выделено НДС {_m(b.get('vat', 0))} ₽")
@@ -64,7 +71,13 @@ class Command(BaseCommand):
                 self.stdout.write(str(text))
 
             writelog(f"{timezone.now()}: Start {job.command} ({job.name})")
-            writelog(LINE)
-            report(build(writelog), writelog)
+            try:
+                writelog(LINE)
+                report(build(writelog), writelog)
+            except Exception as e:
+                writelog(f"ERROR: {type(e).__name__}: {e}")
+                if "no such column" in str(e) or "no such table" in str(e):
+                    writelog("Похоже, не применены миграции: перезапустите Космо ярлыком «Космо — запустить».")
+                raise
             writelog(LINE)
             writelog(f"{timezone.now()}: Done")

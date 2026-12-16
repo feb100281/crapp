@@ -1,0 +1,51 @@
+{% extends "admin/base_site.html" %}
+{% load l10n %}
+
+{% block content %}
+<div class="pk-cf-page">
+    <div class="pk-card pk-cf-card">
+        <div class="pk-cf-actions">
+            <span class="pk-cf-hint">
+                Подразделения, как они записаны в ведомостях и анализе взносов 1С. Выберите или поменяйте, к какому нашему подразделению относится каждое —
+                название из 1С переедет в «Другие написания» выбранного подразделения, и в следующих месяцах сопоставится само. «+ новое подразделение» — завести с этим названием.
+                Пока не сопоставлено, зарплата идёт в «Не распределено». После сохранения P&amp;L пересчитается.
+            </span>
+            {% if unknown %}<span class="pk-chip pk-chip-bad">не сопоставлено: {{ unknown }}</span>{% endif %}
+        </div>
+        {% if rows %}
+            <form method="post">
+                {% csrf_token %}
+                <table class="pk-mini-table">
+                    <thead>
+                        <tr>
+                            <th>Как в 1С</th>
+                            <th class="pk-num">Начислено за всё время, ₽</th>
+                            <th>Наше подразделение</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for r in rows %}
+                            <tr>
+                                <td>{{ r.name }}<input type="hidden" name="name_{{ r.i|unlocalize }}" value="{{ r.name }}"></td>
+                                <td class="pk-num">{{ r.total_txt }}</td>
+                                <td>
+                                    <select name="map_{{ r.i|unlocalize }}" class="pk-select pk-pl-dept-select{% if not r.dept %} pk-pl-unmapped{% endif %}">
+                                        {% if not r.dept %}<option value="">— не сопоставлено (Не распределено) —</option>{% endif %}
+                                        {% for pk, name in departments %}<option value="{{ pk|unlocalize }}"{% if r.dept and r.dept.pk == pk %} selected{% endif %}>{{ name }}</option>{% endfor %}
+                                        <option value="new">+ новое подразделение «{{ r.name }}»</option>
+                                    </select>
+                                </td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+                {% if rows %}
+                    <div style="padding:12px"><button type="submit" class="pk-btn pk-btn-primary"><span class="material-symbols-outlined">save</span>Сохранить и пересчитать P&amp;L</button></div>
+                {% endif %}
+            </form>
+        {% else %}
+            <div class="pk-dd-empty">Ведомостей с подразделениями пока нет</div>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}

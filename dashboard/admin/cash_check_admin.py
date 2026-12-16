@@ -26,7 +26,7 @@ from core.admins.badges import Badge
 from core.reports.xlsx import FMT_QTY, Book, Col, Row
 
 from ..models import CashBalance, CashCheck
-from .common import DashboardAdmin, kpi, money, money2, money_cell, print_context, value_filter
+from .common import CASH_BANK, DashboardAdmin, kpi, money, money2, money_cell, print_context, value_filter
 
 OFF = Q(diff_cur__gte=0.01) | Q(diff_cur__lte=-0.01) | Q(gap_count__gt=0)
 
@@ -235,7 +235,7 @@ class CashCheckAdmin(DashboardAdmin):
         stale = []
         if last:
             for b in (CashBalance.objects.filter(date=last, stale=True)
-                      .exclude(base_eb__range=(-0.005, 0.005)).order_by("bank_name", "ba_number")):
+                      .exclude(base_eb__range=(-0.005, 0.005)).exclude(bank_name=CASH_BANK).order_by("bank_name", "ba_number")):
                 stale.append({
                     "bank": b.bank_name or "", "number": b.ba_number, "currency": b.currency or "",
                     "stmt_to": f"{b.stmt_to:%d.%m.%Y}" if b.stmt_to else "—",

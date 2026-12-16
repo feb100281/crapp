@@ -94,6 +94,8 @@ def detect(rows: list[tuple]) -> str | None:
         return FileKind.SALES
     if "GUID_Номенклатуры" in head and "Сумма без НДС" in head:
         return FileKind.INCOMES
+    if "анализ взносов" in head.lower():
+        return FileKind.ANALYSIS
     if "РАСЧЕТНАЯ ВЕДОМОСТЬ" in head.upper():
         return FileKind.PAYROLL
     if "расчета взносов" in head.lower():
@@ -128,6 +130,9 @@ def parse_sales(rows: list[tuple]) -> list[dict]:
     def col(name):
         return h.get(name)
 
+    def guid_col(part):
+        return next((i for n, i in h.items() if "guid" in n.lower() and part in n.lower()), None)
+
     c_total = sub.get("Всего", h.get("Себестоимость товаров"))
     c_purch = sub.get("Стоимость закупки")
     c_extra = sub.get("Доп. расходы и отклонения")
@@ -158,6 +163,9 @@ def parse_sales(rows: list[tuple]) -> list[dict]:
             "kind": _s(g(r, col("Вид номенклатуры")))[:200],
             "article": _s(g(r, col("Артикул")))[:200],
             "barcode": _s(g(r, col("Штрихкод")))[:50],
+            # если 1С добавит GUID в отчёт продаж — сопоставление с приходами станет точным
+            "item_guid": _s(g(r, guid_col("номенклатур")))[:40],
+            "char_guid": _s(g(r, guid_col("характеристик")))[:40],
             "brand": _s(g(r, col("Марка (бренд)")))[:200],
             "item": _s(g(r, col("Номенклатура")))[:500],
             "characteristic": _s(g(r, col("Характеристика")))[:500],
@@ -194,6 +202,7 @@ def parse_incomes(rows: list[tuple]) -> list[dict]:
             "supplier": _s(g(r, "Поставщик"))[:300],
             "barcode": _s(g(r, "Штрихкод"))[:50],
             "item_guid": _s(g(r, "GUID_Номенклатуры"))[:40],
+            "char_guid": _s(g(r, "GUID_Характеристики"))[:40],
             "item": _s(g(r, "Номенклатура"))[:500],
             "characteristic": _s(g(r, "Характеристика"))[:500],
             "warehouse": _s(g(r, "Склад"))[:200],
@@ -250,6 +259,74 @@ def parse_payroll(rows: list[tuple]) -> tuple[date, list[dict]]:
         amount = _f(r[total_col]) if total_col < len(r) else 0.0
         out.append({"name": re.sub(r"\s+", " ", name), "position": position[:300], "amount": amount})
     return period, out
+
+
+# ----------------------------------------------------------------------
+# Анализ взносов по подразделениям и сотрудникам (основной файл по зарплате)
+
+FIO = re.compile(r"^[А-ЯЁ][а-яё\-]+(?:\s+[А-ЯЁ][а-яё\-]+){1,3}$")
+
+
+def parse_analysis(rows: list[tuple]) -> tuple[date, list[dict]]:
+    """
+    → месяц и [{dept, name, kind, amount}]:
+        PAYROLL  «Начислено всего» по сотруднику в подразделении (раздел «Единый тариф»)
+        CONTRIB  взносы: единый тариф (до + с превышения) + на несчастные случаи
+    Подразделение — строка-группа над сотрудниками; сотрудник — строка с ФИО.
+    """
+    period = None
+    for r in rows[:10]:
+        for v in r:
+            m = re.match(r"^\s*([А-Яа-яё]+)\s+(\d{4})\s*$", _s(v))
+            if m and m[1].lower() in MONTHS_RU:
+                period = date(int(m[2]), MONTHS_RU[m[1].lower()], 1)
+    if not period:
+        raise ValueError("не нашла период («Ноябрь 2026»)")
+
+    acc: dict[tuple, float] = {}
+
+    def add(dept, name, kind, value):
+        if value:
+            key = (dept, name, kind)
+            acc[key] = acc.get(key, 0.0) + value
+
+    # раздел 1: «Единый тариф» — от первой шапки «Подразделение» до первого «Итого»
+    i = next(i for i, r in enumerate(rows) if _s(r[0]) == "Подразделение")
+    h = _header_index(rows[i])
+    c_total = h.get("Начислено всего")
+    c_fee = [h[k] for k in ("Взносы до превыш.", "Взносы с превыш.") if k in h]
+    depts: set[str] = set()
+    dept = ""
+    for r in rows[i + 1:]:
+        name = _s(r[0])
+        if not name or name in ("Сотрудник",):
+            continue
+        if name.startswith("Итого"):
+            break
+        if FIO.match(name):
+            emp = short_name(re.sub(r"\s+", " ", name))
+            add(dept, emp, FileKind.PAYROLL, _f(r[c_total]))
+            add(dept, emp, FileKind.CONTRIB, sum(_f(r[c]) for c in c_fee))
+        else:
+            dept = name
+            depts.add(dept)
+
+    # раздел «на несчастные случаи»: Начисление → Подразделение → Сотрудник
+    start = next((k for k, r in enumerate(rows) if _s(r[0]).lower().startswith("взносы на несч")), None)
+    if start is not None:
+        hk = next(k for k in range(start, min(start + 10, len(rows))) if "Взносы (несч. случ.)" in [_s(v) for v in rows[k]])
+        c_ns = _header_index(rows[hk])["Взносы (несч. случ.)"]
+        dept = ""
+        for r in rows[hk + 1:]:
+            name = _s(r[0])
+            if name.startswith("Итого"):
+                break
+            if name in depts:
+                dept = name
+            elif FIO.match(name):
+                add(dept, short_name(re.sub(r"\s+", " ", name)), FileKind.CONTRIB, _f(r[c_ns]))
+    return period, [{"dept": d, "name": n, "kind": k, "amount": round(a, 2), "position": ""}
+                    for (d, n, k), a in acc.items()]
 
 
 # ----------------------------------------------------------------------
@@ -337,26 +414,55 @@ def load_file(path: Path, log=print, force: bool = False) -> ImportedFile | None
             f"за {lo:%d.%m.%Y}–{hi:%d.%m.%Y}" + (f", заменено {replaced}" if replaced else ""))
         return f
 
-    period, data = parse_payroll(rows) if kind == FileKind.PAYROLL else parse_contrib(rows)
+    parser = {FileKind.PAYROLL: parse_payroll, FileKind.CONTRIB: parse_contrib, FileKind.ANALYSIS: parse_analysis}
+    period, data = parser[kind](rows)
     if not data:
         f.delete()
         log(f"  ? {path.name}: не нашла сотрудников")
         return None
-    replaced = PayrollLine.objects.filter(period=period, kind=kind).exclude(file=f).delete()[0]
+
+    analysis = PayrollLine.objects.filter(period=period, file__kind=FileKind.ANALYSIS).exclude(file=f)
+    if kind in (FileKind.PAYROLL, FileKind.CONTRIB) and analysis.exists():
+        # за месяц уже есть «Анализ взносов по подразделениям» — он главнее; ведомость — только для сверки
+        mine = sum(r["amount"] for r in data)
+        theirs = sum(analysis.filter(kind=kind).values_list("amount", flat=True))
+        f.date_from = f.date_to = period
+        f.save()
+        verdict = "сходится" if abs(mine - theirs) < 1 else f"РАСХОЖДЕНИЕ {mine - theirs:,.2f}".replace(",", " ")
+        log(f"  = {path.name}: {FileKind(kind).label.lower()} за {period:%m.%Y} — для сверки с анализом взносов: "
+            f"{mine:,.0f} / {theirs:,.0f} ₽, {verdict}".replace(",", " "))
+        f.delete()
+        return None
+
+    if kind == FileKind.ANALYSIS:
+        # анализ взносов заменяет за месяц и ведомость, и взносы
+        replaced = PayrollLine.objects.filter(period=period).exclude(file=f).delete()[0]
+    else:
+        replaced = PayrollLine.objects.filter(period=period, kind=kind).exclude(file=f).delete()[0]
     lines = []
     for r in data:
         emp = _employee(r["name"], r["position"])
-        lines.append(PayrollLine(file=f, period=period, employee=emp, kind=kind, amount=r["amount"]))
+        lines.append(PayrollLine(file=f, period=period, employee=emp, kind=r.get("kind", kind),
+                                 amount=r["amount"], dept_1c=r.get("dept", "")[:200]))
     # одна фамилия дважды (совместительство) — суммы складываются в отчёте
     PayrollLine.objects.bulk_create(lines)
     f.date_from = f.date_to = period
     f.rows = len(lines)
     f.save()
     _drop_empty_files()
-    total = sum(x.amount for x in lines)
-    amount = f"{total:,.0f}".replace(",", " ")
-    log(f"  + {path.name}: {FileKind(kind).label.lower()} за {period:%m.%Y}, "
-        f"{len(lines)} сотр., {amount} ₽" + (f", заменено {replaced}" if replaced else ""))
+    def m(v):
+        return f"{v:,.0f}".replace(",", " ")
+
+    if kind == FileKind.ANALYSIS:
+        pay = sum(x.amount for x in lines if x.kind == FileKind.PAYROLL)
+        fee = sum(x.amount for x in lines if x.kind == FileKind.CONTRIB)
+        n_dept = len({x.dept_1c for x in lines})
+        log(f"  + {path.name}: анализ взносов за {period:%m.%Y}: начислено {m(pay)} ₽, взносы {m(fee)} ₽, "
+            f"{len({x.employee_id for x in lines})} сотр., подразделений {n_dept}"
+            + (f", заменено {replaced}" if replaced else ""))
+    else:
+        log(f"  + {path.name}: {FileKind(kind).label.lower()} за {period:%m.%Y}, "
+            f"{len(lines)} сотр., {m(sum(x.amount for x in lines))} ₽" + (f", заменено {replaced}" if replaced else ""))
     return f
 
 

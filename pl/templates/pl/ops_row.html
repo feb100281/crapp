@@ -1,0 +1,37 @@
+{% load l10n %}
+<tr id="pl-row-{{ r.pk|unlocalize }}">
+    <td>{{ r.period|date:"m.Y" }}</td>
+    <td class="pk-pl-dept"{% if r.dept_color %} style="--dept: {{ r.dept_color }}"{% endif %}>
+        {% if r.editable %}
+            <form hx-post="{{ set_dept_url }}" hx-trigger="change" hx-target="#pl-row-{{ r.pk|unlocalize }}" hx-swap="outerHTML">
+                <input type="hidden" name="line" value="{{ r.pk|unlocalize }}">
+                <select name="dept" class="pk-select pk-pl-dept-select{% if r.dept_color %} pk-dept-on{% endif %}">
+                    <option value="">— авто (правило / статья) —</option>
+                    {% for pk, name, color in departments %}
+                        <option value="{{ pk|unlocalize }}"{% if name == r.department %} selected{% endif %}>{% if color %}● {% endif %}{{ name }}</option>
+                    {% endfor %}
+                </select>
+                <div class="pk-mini-note">
+                    {{ r.how_label }}
+                    {% if r.cp_inn %}
+                        · <label title="Создать правило «контрагент → подразделение»: все его платежи, и будущие тоже">
+                            <input type="checkbox" name="all" value="1"> весь контрагент
+                        </label>
+                    {% endif %}
+                </div>
+                {% if flash %}<div class="pk-mini-note pk-pl-flash">✓ {{ flash }}</div>{% endif %}
+            </form>
+        {% else %}
+            <span class="pk-dept-chip{% if r.dept_color %} pk-dept-on{% endif %}">{{ r.department }}</span>
+        {% endif %}
+    </td>
+    <td>{{ r.account_name }}</td>
+    <td>{{ r.badge }}{% if r.rows > 1 %}<div class="pk-mini-note">строк: {{ r.rows|unlocalize }}</div>{% endif %}</td>
+    <td>
+        {% if r.cp_name %}<div>{{ r.cp_name }}</div>{% endif %}
+        <div class="pk-mini-note">{{ r.ref|truncatechars:160 }}</div>
+        {% if r.sales_url %}<a href="{{ r.sales_url }}" target="_blank" rel="noopener" class="pk-cf-link">Продажи 1С →</a>{% endif %}
+    </td>
+    <td class="pk-num">{{ r.vat_txt }}</td>
+    <td class="pk-num">{{ r.cell }}</td>
+</tr>

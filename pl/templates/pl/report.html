@@ -16,25 +16,10 @@
                 <a href="?{{ query_y }}&mode={{ code }}" class="pk-seg-item{% if mode == code %} pk-seg-active{% endif %}">{{ label }}</a>
             {% endfor %}
         </div>
-        <form method="get" class="pk-cf-filters">
-            <input type="hidden" name="y" value="{{ y_param|unlocalize }}">
-            <input type="hidden" name="mode" value="{{ mode }}">
-            <select name="dept" class="pk-select" onchange="this.form.submit()">
-                <option value="">Подразделение: все</option>
-                {% for d in departments %}
-                    <option value="{{ d }}"{% if d == dept %} selected{% endif %}>{{ d }}</option>
-                {% endfor %}
-            </select>
-            {% if dept %}
-                <a href="?y={{ y_param|unlocalize }}&mode={{ mode }}" class="pk-seg-reset" title="Все подразделения">
-                    <span class="material-symbols-outlined">filter_alt_off</span>
-                </a>
-            {% endif %}
-        </form>
     </div>
 
     {% if empty %}
-        <div class="pk-dd-empty">Нет данных за {{ period_name }}. Загрузите файлы 1С командой «P&amp;L: загрузить файлы 1С» или пересчитайте «P&amp;L: пересчитать».</div>
+        <div class="pk-dd-empty">Нет данных за {{ period_name }}. Загрузите файлы 1С командой «P&amp;L: загрузить файлы 1С» или пересчитайте «P&amp;L: пересчитать».{% if dept or city %} <a href="?y={{ y_param|unlocalize }}&mode={{ mode }}" class="pk-cf-link">Сбросить фильтр по городу и подразделению</a>{% endif %}</div>
     {% else %}
 
         <div class="pk-dash">
@@ -65,8 +50,35 @@
                         x-on:click="Object.keys(open).forEach(k => open[k] = true)">Развернуть всё</button>
                 <button type="button" class="pk-seg-item"
                         x-on:click="Object.keys(open).forEach(k => open[k] = /^s/.test(k))">Свернуть счета</button>
+                <form method="get" class="pk-cf-filters">
+                    <input type="hidden" name="y" value="{{ y_param|unlocalize }}">
+                    <input type="hidden" name="mode" value="{{ mode }}">
+                    {% if not alloc %}<input type="hidden" name="alloc" value="0">{% endif %}
+                    {% if cities %}
+                        <select name="city" class="pk-select" onchange="this.form.submit()">
+                            <option value="">Город: все</option>
+                            {% for c in cities %}<option value="{{ c }}"{% if c == city %} selected{% endif %}>{{ c }}</option>{% endfor %}
+                        </select>
+                    {% endif %}
+                    <select name="dept" class="pk-select" onchange="this.form.submit()">
+                        <option value="">Подразделение: все</option>
+                        {% for d in departments %}
+                            <option value="{{ d }}"{% if d == dept %} selected{% endif %}>{{ d }}</option>
+                        {% endfor %}
+                    </select>
+                    <span class="pk-seg" title="Общие расходы: оставить в «Общих расходах» или разнести по подразделениям">
+                        <a href="?{{ query_noalloc }}&alloc=0" class="pk-seg-item{% if not alloc %} pk-seg-active{% endif %}">До распределения</a>
+                        <a href="?{{ query_noalloc }}" class="pk-seg-item{% if alloc %} pk-seg-active{% endif %}">После</a>
+                    </span>
+                    {% if dept or city %}
+                        <a href="?y={{ y_param|unlocalize }}&mode={{ mode }}" class="pk-seg-reset" title="Все города и подразделения">
+                            <span class="material-symbols-outlined">filter_alt_off</span>
+                        </a>
+                    {% endif %}
+                </form>
                 <span class="pk-cf-hint">Клик по сумме — из чего она сложилась</span>
-                <a href="?{{ query_full }}&export=csv" class="pk-btn pk-btn-excel">CSV</a>
+                <a href="?{{ query_full }}&export=xlsx" class="pk-btn pk-btn-excel"><span class="material-symbols-outlined">download</span>Excel</a>
+                <a href="?{{ query_full }}&export=csv" class="pk-btn">CSV</a>
             </div>
             <div class="pk-cf-scroll">
                 <table class="pk-cf-table pk-pl-table">
@@ -111,5 +123,5 @@
         </div>
     {% endif %}
 </div>
-{% include "dashboard/modal.html" %}
+{% include "pl/modal.html" %}
 {% endblock %}

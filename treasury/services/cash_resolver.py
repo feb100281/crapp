@@ -51,8 +51,9 @@ def key_for(name: str) -> str:
 
 
 def base_lines():
-    """Строки кассы для резолверов: всё, кроме сдачи в банк / получения из банка."""
-    return CashLine.objects.exclude(corr_account__startswith="57").annotate(op=op_name_expr())
+    """Строки кассы для резолверов: актуальные в 1С, кроме сдачи в банк / получения из банка."""
+    return (CashLine.objects.filter(in_1c=True).exclude(corr_account__startswith="57")
+            .annotate(op=op_name_expr()))
 
 
 def lines(resolver: Resolver):

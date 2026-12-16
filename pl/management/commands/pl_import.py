@@ -47,9 +47,15 @@ class Command(BaseCommand):
                 writelog(f"ERROR: папки нет: {root}")
                 raise FileNotFoundError(root)
             writelog(f"Папка: {root}")
-            n = load_folder(root, writelog, force=bool(params.get("force")))
-            writelog(f"Загружено файлов: {n}")
-            writelog(LINE)
-            report(build(writelog), writelog)
+            try:
+                n = load_folder(root, writelog, force=bool(params.get("force")))
+                writelog(f"Загружено файлов: {n}")
+                writelog(LINE)
+                report(build(writelog), writelog)
+            except Exception as e:
+                writelog(f"ERROR: {type(e).__name__}: {e}")
+                if "no such column" in str(e) or "no such table" in str(e):
+                    writelog("Похоже, не применены миграции: перезапустите Космо ярлыком «Космо — запустить».")
+                raise
             writelog(LINE)
             writelog(f"{timezone.now()}: Done")

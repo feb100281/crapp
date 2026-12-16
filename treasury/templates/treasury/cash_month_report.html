@@ -1,0 +1,43 @@
+{% extends "admin/base_site.html" %}
+
+{% block content %}
+<div class="pk-cf-page">
+    <div class="pk-card" style="padding:20px 24px;max-width:760px">
+        <div class="pk-hero-kicker">Касса · 50.01</div>
+        <h2 style="font-size:18px;font-weight:600;margin:6px 0 10px">Отчёт по кассе за период</h2>
+        <p class="pk-mini-note" style="margin-bottom:16px">
+            Excel для руководства: остатки и обороты по карточке 1С, поступления и выплаты по статьям,
+            проверки (карточка 1С, остаток Космо, сдача в банк = зачислениям по выпискам),
+            исправления 1С задним числом и итог «всё сходится».
+            Перед выгрузкой — «Касса (карточки 50)» и «ДДС и переоценка».
+        </p>
+        {% if d1 %}
+            <form method="get" style="display:flex;flex-wrap:wrap;align-items:flex-end;gap:12px">
+                <input type="hidden" name="go" value="1">
+                <label class="pk-mini-note">С<br>
+                    <input type="date" name="d1" id="d1" value="{{ d1|date:'Y-m-d' }}" required
+                           class="border border-base-200 rounded-md px-3 py-2 text-sm">
+                </label>
+                <label class="pk-mini-note">По<br>
+                    <input type="date" name="d2" id="d2" value="{{ d2|date:'Y-m-d' }}" required
+                           class="border border-base-200 rounded-md px-3 py-2 text-sm">
+                </label>
+                <button type="submit" class="pk-btn pk-btn-excel">
+                    <span class="material-symbols-outlined">download</span>Скачать Excel
+                </button>
+            </form>
+            <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:12px" class="pk-mini-note">
+                Быстро:
+                {% for label, a, b in presets %}
+                    <a href="#" onclick="document.getElementById('d1').value='{{ a }}';document.getElementById('d2').value='{{ b }}';return false"
+                       style="text-decoration:underline">{{ label }}</a>
+                {% endfor %}
+            </div>
+            {% if error %}<div class="pk-mini-note" style="color:#b91c1c;margin-top:10px">{{ error }}</div>{% endif %}
+            {% if upto %}<div class="pk-mini-note" style="margin-top:10px">Карточка кассы загружена по {{ upto|date:"d.m.Y" }}</div>{% endif %}
+        {% else %}
+            <div class="pk-dd-empty">Карточки кассы ещё не загружены</div>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}

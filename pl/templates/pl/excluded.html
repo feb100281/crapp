@@ -1,0 +1,95 @@
+{% extends "admin/base_site.html" %}
+{% load l10n %}
+
+{% block content %}
+<div class="pk-cf-page">
+    <div class="pk-cf-toolbar">
+        <div class="pk-seg">
+            {% for y, url in year_links %}
+                <a href="{{ url }}" class="pk-seg-item{% if y == year %} pk-seg-active{% endif %}">{{ y|unlocalize }}</a>
+            {% endfor %}
+            <a href="{{ all_years_url }}" class="pk-seg-item{% if not year %} pk-seg-active{% endif %}">Весь период</a>
+        </div>
+        <div class="pk-seg">
+            {% for k, label, n, url in tabs %}
+                <a href="{{ url }}" class="pk-seg-item{% if k == reason %} pk-seg-active{% endif %}">{{ label }} · {{ n|unlocalize }}</a>
+            {% endfor %}
+        </div>
+    </div>
+
+    <div class="pk-card pk-cf-card">
+        <div class="pk-cf-actions">
+            <span class="pk-cf-hint">
+                Платежи из ДДС, которых нет в P&amp;L, и почему. «Из начислений» — это нормально: выручка и товар берутся из продаж 1С, зарплата — из ведомостей.
+                Если статья попала сюда по ошибке — «изменить привязку», поменяйте «Как в P&amp;L» и запустите «P&amp;L: пересчитать».
+            </span>
+            <span class="pk-cf-hint">Платежей: {{ count|unlocalize }} · поступления {{ total_in }} · выплаты {{ total_out }}</span>
+            {% if back_url %}<a href="{{ back_url }}" class="pk-btn"><span class="material-symbols-outlined">arrow_back</span>Все статьи</a>{% endif %}
+            <a href="{{ xlsx_url }}" class="pk-btn pk-btn-excel"><span class="material-symbols-outlined">download</span>Excel</a>
+        </div>
+        <div class="pk-cf-scroll">
+            {% if payments %}
+                <table class="pk-mini-table">
+                    <thead>
+                        <tr>
+                            <th>Дата</th>
+                            <th>Причина</th>
+                            <th>Статья ДДС</th>
+                            <th>Счёт / касса</th>
+                            <th>Контрагент / назначение</th>
+                            <th class="pk-num">Сумма, ₽</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for x in payments %}
+                            <tr>
+                                <td>{{ x.date|date:"d.m.Y" }}</td>
+                                <td class="pk-mini-note">{{ x.reason_label }}</td>
+                                <td><span class="pk-cf-code">{{ x.cf_code }}</span> {{ x.cf_name }}</td>
+                                <td>{{ x.account }}</td>
+                                <td>
+                                    <div>{{ x.cp_name|default:"—" }}</div>
+                                    <div class="pk-mini-note">{{ x.text|truncatechars:200 }}</div>
+                                </td>
+                                <td class="pk-num">{{ x.cell }}</td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+                {% if count > limit %}<div class="pk-mini-note" style="padding:8px 12px">Показаны первые {{ limit }} из {{ count }} — все в Excel.</div>{% endif %}
+            {% else %}
+                <table class="pk-mini-table">
+                    <thead>
+                        <tr>
+                            <th>Причина</th>
+                            <th>Статья ДДС</th>
+                            <th>Комментарий к привязке</th>
+                            <th class="pk-num">Платежей</th>
+                            <th class="pk-num">Контрагентов</th>
+                            <th class="pk-num">Поступления, ₽</th>
+                            <th class="pk-num">Выплаты, ₽</th>
+                            <th></th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for g in groups %}
+                            <tr>
+                                <td class="pk-mini-note">{{ g.reason }}</td>
+                                <td><a href="{{ g.open_url }}" class="pk-cf-link"><span class="pk-cf-code">{{ g.cf_code|default:"—" }}</span> {{ g.cf_name }}</a></td>
+                                <td class="pk-mini-note">{{ g.note }}</td>
+                                <td class="pk-num">{{ g.n|unlocalize }}</td>
+                                <td class="pk-num">{{ g.cps_n|unlocalize }}</td>
+                                <td class="pk-num">{{ g.in_cell }}</td>
+                                <td class="pk-num">{{ g.out_cell }}</td>
+                                <td style="white-space:nowrap">{% if g.map_url %}<a href="{{ g.map_url }}" target="_blank" rel="noopener" class="pk-cf-link">изменить привязку</a>{% endif %}</td>
+                            </tr>
+                        {% empty %}
+                            <tr><td colspan="8" class="pk-dd-empty">Всё в P&amp;L</td></tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            {% endif %}
+        </div>
+    </div>
+</div>
+{% endblock %}

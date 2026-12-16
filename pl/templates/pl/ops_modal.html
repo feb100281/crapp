@@ -1,14 +1,44 @@
 {# Фрагмент для модалки: строки P&L за период (htmx) #}
 {% load l10n %}
-<div class="pk-ops">
+<div class="pk-ops" hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'>
     <div class="pk-ops-head">
         <div class="pk-hero-kicker">P&amp;L · {{ period }}</div>
         <div class="pk-ops-title">{{ title }}</div>
         <div class="pk-ops-sub">{{ scope }}</div>
         <div class="pk-ops-tools">
-            {% if rows %}<a href="{{ csv_url }}" class="pk-btn"><span class="material-symbols-outlined">download</span>CSV — все строки ({{ count|unlocalize }})</a>{% endif %}
+            <div class="pk-seg">
+                <a href="#" hx-get="{{ ops_url }}" hx-target="#pk-ops-body" class="pk-seg-item{% if view == 'ops' %} pk-seg-active{% endif %}">Строки</a>
+                <a href="#" hx-get="{{ cp_url }}" hx-target="#pk-ops-body" class="pk-seg-item{% if view == 'cp' %} pk-seg-active{% endif %}">Контрагенты</a>
+                <a href="#" hx-get="{{ dept_url }}" hx-target="#pk-ops-body" class="pk-seg-item{% if view == 'dept' %} pk-seg-active{% endif %}">Подразделения</a>
+            </div>
+            {% if all_depts_url %}<a href="#" hx-get="{{ all_depts_url }}" hx-target="#pk-ops-body" class="pk-btn"><span class="material-symbols-outlined">filter_alt_off</span>Все подразделения</a>{% endif %}
+            {% if back_url %}<a href="#" hx-get="{{ back_url }}" hx-target="#pk-ops-body" class="pk-btn"><span class="material-symbols-outlined">arrow_back</span>Все контрагенты</a>{% endif %}
+            {% if count %}<a href="{{ xlsx_url }}" class="pk-btn pk-btn-excel"><span class="material-symbols-outlined">download</span>Excel — строки, контрагенты, подразделения</a>{% endif %}
         </div>
     </div>
+
+    <form class="pk-ops-filter" hx-get="{{ form_url }}" hx-target="#pk-ops-body"
+          hx-trigger="submit, change from:find select, input changed delay:600ms from:find input[name=q]">
+        {% for k, v in form_params %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
+        <label class="pk-ops-field pk-ops-field-cp{% if cp_key %} pk-ops-on{% endif %}">
+            <span class="material-symbols-outlined">groups</span>
+            <select name="cpk" title="Контрагент">
+                <option value="">Все контрагенты · {{ cp_total|unlocalize }}</option>
+                {% for key, label, sel in cp_options %}<option value="{{ key }}"{% if sel %} selected{% endif %}>{{ label }}</option>{% endfor %}
+            </select>
+            <span class="material-symbols-outlined pk-ops-caret">expand_more</span>
+        </label>
+        <label class="pk-ops-field pk-ops-field-q{% if q %} pk-ops-on{% endif %}">
+            <span class="material-symbols-outlined">search</span>
+            <input type="text" name="q" value="{{ q }}" placeholder="Поиск: контрагент, ИНН, назначение платежа"
+                   autocomplete="off" spellcheck="false"{% if q %} autofocus onfocus="this.setSelectionRange(this.value.length, this.value.length)"{% endif %}>
+        </label>
+        {% if q or cp_key %}
+            <a href="#" class="pk-ops-reset" title="Сбросить контрагента и поиск"
+               hx-get="{{ form_url }}?{% for k, v in form_params %}{{ k|urlencode }}={{ v|urlencode }}&{% endfor %}"
+               hx-target="#pk-ops-body"><span class="material-symbols-outlined">close</span>Сбросить</a>
+        {% endif %}
+    </form>
 
     <div class="pk-kpi-grid">
         {% for k in kpis %}
@@ -19,8 +49,40 @@
         {% endfor %}
     </div>
 
-    {% if rows %}
-        <div class="pk-mini-note">Продажи и себестоимость сложены по группам номенклатуры — «Продажи 1С» открывает сами строки (в новой вкладке).{% if limited %} Показаны {{ limit }} крупнейших из {{ count }}.{% endif %}</div>
+    {% if view == "cp" or view == "dept" %}
+        {% if groups %}
+            <div class="pk-mini-note">{% if view == "cp" %}Клик по контрагенту — его строки. Строки без контрагента собраны по источнику.{% else %}Клик по подразделению — его строки.{% endif %}{% if limited %} Показаны {{ limit }} крупнейших из {{ groups_count }}.{% endif %}</div>
+            <div class="pk-scroll pk-ops-scroll">
+                <table class="pk-mini-table">
+                    <thead>
+                        <tr>
+                            <th>{% if view == "cp" %}Контрагент{% else %}Подразделение{% endif %}</th>
+                            <th>{% if view == "cp" %}ИНН{% else %}Город{% endif %}</th>
+                            <th class="pk-num">Строк</th>
+                            <th class="pk-num">НДС, ₽</th>
+                            <th class="pk-num">Сумма без НДС, ₽</th>
+                            <th class="pk-num">Доля</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for x in groups %}
+                            <tr>
+                                <td>{% if x.color %}<span class="pk-dept-dot" style="background:{{ x.color }}"></span>{% endif %}<a href="#" hx-get="{{ x.url }}" hx-target="#pk-ops-body" class="pk-cf-link">{{ x.label }}</a></td>
+                                <td>{{ x.inn }}</td>
+                                <td class="pk-num">{{ x.n|unlocalize }}</td>
+                                <td class="pk-num">{{ x.vat_txt }}</td>
+                                <td class="pk-num">{{ x.cell }}</td>
+                                <td class="pk-num">{{ x.share }}</td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        {% else %}
+            <div class="pk-dd-empty">Строк нет</div>
+        {% endif %}
+    {% elif rows %}
+        <div class="pk-mini-note">Продажи и себестоимость сложены по группам номенклатуры — «Продажи 1С» открывает сами строки (в новой вкладке).{% if can_edit %} У платежей банка и кассы подразделение можно сменить прямо в списке; итоги отчёта обновятся после закрытия окна.{% endif %}{% if limited %} Показаны {{ limit }} крупнейших из {{ count }} — все строки в Excel.{% endif %}</div>
         <div class="pk-scroll pk-ops-scroll">
             <table class="pk-mini-table">
                 <thead>
@@ -36,19 +98,7 @@
                 </thead>
                 <tbody>
                     {% for r in rows %}
-                        <tr>
-                            <td>{{ r.period|date:"m.Y" }}</td>
-                            <td>{{ r.department }}</td>
-                            <td>{{ r.account_name }}</td>
-                            <td>{{ r.badge }}{% if r.rows > 1 %}<div class="pk-mini-note">строк: {{ r.rows|unlocalize }}</div>{% endif %}</td>
-                            <td>
-                                {% if r.cp_name %}<div>{{ r.cp_name }}</div>{% endif %}
-                                <div class="pk-mini-note">{{ r.ref|truncatechars:160 }}</div>
-                                {% if r.sales_url %}<a href="{{ r.sales_url }}" target="_blank" rel="noopener" class="pk-cf-link">Продажи 1С →</a>{% endif %}
-                            </td>
-                            <td class="pk-num">{% if r.vat %}{{ r.vat|floatformat:"0g" }}{% endif %}</td>
-                            <td class="pk-num">{{ r.cell }}</td>
-                        </tr>
+                        {% include "pl/ops_row.html" %}
                     {% endfor %}
                 </tbody>
             </table>

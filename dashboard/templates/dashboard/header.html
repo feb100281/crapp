@@ -34,6 +34,7 @@
                         {% endfor %}
                     </table>
                 {% endif %}
+                {% if dash.status.note %}<div class="pk-status-sub">{{ dash.status.note }}</div>{% endif %}
             </div>
         </div>
     {% endif %}
