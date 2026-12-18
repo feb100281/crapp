@@ -9,7 +9,9 @@ from django.core.exceptions import PermissionDenied
 from django.db.models import Count, Max, Sum
 from django.template.response import TemplateResponse
 from django.urls import path, reverse
-from unfold.contrib.filters.admin import RelatedDropdownFilter
+from django.utils.html import format_html
+from django.db.models import Q
+from unfold.contrib.filters.admin import RelatedDropdownFilter, TextFilter
 from unfold.decorators import action
 
 from core.admins.base_admin import AppModelAdmin
@@ -20,17 +22,61 @@ from .refs_admin import RebuildMixin
 from ..services.seed import COMMON
 
 
+class CPTextFilter(TextFilter):
+    """Контрагент по части названия или ИНН."""
+
+    title = "Контрагент (название или ИНН)"
+    parameter_name = "cpq"
+
+    def queryset(self, request, queryset):
+        v = (self.value() or "").strip()
+        if not v:
+            return queryset
+        return queryset.filter(Q(cp__name__icontains=v) | Q(cp__title__icontains=v) | Q(cp__inn__startswith=v))
+
+
+class RuleKindFilter(admin.SimpleListFilter):
+    title = "Условие"
+    parameter_name = "kind"
+
+    def lookups(self, request, model_admin):
+        return [("cp", "Только контрагент"), ("cp_cf", "Контрагент + статья"), ("text", "Есть текст в назначении"),
+                ("nocp", "Без контрагента")]
+
+    def queryset(self, request, queryset):
+        v = self.value()
+        if v == "cp":
+            return queryset.filter(cp__isnull=False, cf_item__isnull=True, text="")
+        if v == "cp_cf":
+            return queryset.filter(cp__isnull=False, cf_item__isnull=False)
+        if v == "text":
+            return queryset.exclude(text="")
+        if v == "nocp":
+            return queryset.filter(cp__isnull=True)
+        return queryset
+
+
 @admin.register(DeptRule)
 class DeptRuleAdmin(RebuildMixin, AppModelAdmin):
-    list_display = ("department", "cp", "cf_item", "text", "date_from", "date_to", "is_active", "note")
+    list_display = ("department", "cp_display", "cf_item", "text", "date_from", "date_to", "is_active", "note")
     list_editable = ("is_active",)
-    list_filter = (("department", RelatedDropdownFilter), "is_active")
-    search_fields = ("cp__name", "cp__title", "cp__inn", "cf_item__code", "cf_item__name", "text", "note")
+    list_filter = (CPTextFilter, ("department", RelatedDropdownFilter),
+                   ("cf_item", RelatedDropdownFilter), RuleKindFilter, "is_active")
+    list_filter_submit = True
+    search_fields = ("cp__name", "cp__title", "cp__inn", "cf_item__code", "cf_item__name", "text", "note",
+                     "department__name")
+    search_help_text = "Контрагент, ИНН, подразделение, статья, текст"
     autocomplete_fields = ("cp", "cf_item")
     fields = ("department", "cp", "cf_item", "text", ("date_from", "date_to"), "is_active", "note")
     list_select_related = ("department", "cp", "cf_item")
     list_per_page = 200
     actions_list = ["unassigned_link", "rebuild_pl"]
+
+    @admin.display(description="Контрагент", ordering="cp__name")
+    def cp_display(self, obj):
+        if not obj.cp_id:
+            return "—"
+        return format_html('{}<div class="pk-mini-note">ИНН {}</div>', obj.cp.title or obj.cp.name, obj.cp.inn or "—")
 
     def get_urls(self):
         return [
