@@ -1,0 +1,21 @@
+{% extends "admin/base_site.html" %}
+{% block content %}
+<div class="pk-cf-page pk-pl-strict pk-bd">
+    <div class="pk-dash">
+        <div class="pk-hero">
+            <div class="pk-hero-kicker">Бюджет</div>
+            <div class="pk-hero-title">Новый бюджет</div>
+            <div class="pk-hero-sub">Черновик собирается из факта P&amp;L за последние 12 закрытых месяцев: {{ base_from|date:"F Y" }} – {{ base_to|date:"F Y" }}.</div>
+            <div class="pk-hero-sub">Для каждой статьи каждого подразделения подбирается правило — как в базе с ростом, доля от выручки, фиксированная сумма с индексацией. Дальше меняете допущения и правила, цифры пересчитываются сами.</div>
+        </div>
+    </div>
+    <form method="post" class="pk-card pk-bd-new">
+        {% csrf_token %}
+        <label class="pk-pl-field"><span class="pk-pl-field-label">Год бюджета</span>
+            <input type="number" name="year" value="{{ year|stringformat:'d' }}" min="2020" max="2100" class="pk-input" required></label>
+        <label class="pk-pl-field"><span class="pk-pl-field-label">Сценарий</span>
+            <input type="text" name="name" value="Базовый" class="pk-input" maxlength="100"></label>
+        <button type="submit" class="pk-btn pk-btn-primary"><span class="material-symbols-outlined">auto_awesome</span>Собрать черновик</button>
+    </form>
+</div>
+{% endblock %}

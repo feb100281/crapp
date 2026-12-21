@@ -1,0 +1,86 @@
+{% extends "admin/base_site.html" %}
+{% block content %}
+<div class="pk-cf-page pk-pl-strict pk-bd">
+    <div class="pk-dash">
+        <div class="pk-hero">
+            <div class="pk-hero-kicker">Капвложения</div>
+            <div class="pk-hero-title">Разбор платежей</div>
+            <div class="pk-hero-sub">Здесь все оплаты по инвестиционным статьям ДДС (ремонт, мебель, техника, вывески…), которые ещё не собраны в объекты реестра. Сами по себе они не попадают в P&amp;L: отметьте платежи одного объекта, задайте срок — и его стоимость без НДС будет списываться в P&amp;L равными долями (амортизация, ниже EBITDA). Новые оплаты появляются здесь сами после загрузки выписок.</div>
+        </div>
+        <div class="pk-export-bar">
+            <a href="{{ rebuild_url }}" class="pk-btn pk-btn-primary" title="Амортизация объектов попадёт в P&amp;L"><span class="material-symbols-outlined">refresh</span>Пересчитать P&amp;L</a>
+            <a href="{{ registry_url }}" class="pk-btn"><span class="material-symbols-outlined">inventory_2</span>Реестр</a>
+            <a href="{% url 'admin:pl_asset_payback' %}" class="pk-btn"><span class="material-symbols-outlined">savings</span>Окупаемость магазинов</a>
+            <span class="pk-bd-muted">не разобрано: {{ groups|length }} групп · {{ total }} ₽ без НДС{% if ignored %} · «не капвложение»: {{ ignored }}{% endif %}</span>
+        </div>
+    </div>
+
+    <form method="post" class="pk-cx" x-data="pkCx()" x-on:change="pick($event)">
+        {% csrf_token %}
+        <div class="pk-card pk-cx-panel">
+            <div class="pk-seg">
+                <label class="pk-seg-item" x-bind:class="what === 'create' && 'pk-seg-active'"><input type="radio" name="what" value="create" x-model="what" hidden>Создать объект</label>
+                <label class="pk-seg-item" x-bind:class="what === 'attach' && 'pk-seg-active'"><input type="radio" name="what" value="attach" x-model="what" hidden>Добавить к объекту</label>
+                <label class="pk-seg-item" x-bind:class="what === 'ignore' && 'pk-seg-active'"><input type="radio" name="what" value="ignore" x-model="what" hidden>Не капвложение</label>
+            </div>
+            <div class="pk-cx-fields" x-show="what === 'create'">
+                <label class="pk-bd-f pk-cx-wide"><span>Объект</span><input name="name" class="pk-input" x-model="name" placeholder="Ремонт шоурума РигаМолл"></label>
+                <label class="pk-bd-f"><span>Подразделение</span>
+                    <select name="dept" class="pk-select" x-model="dept"><option value="">Общие расходы</option>{% for d in depts %}<option>{{ d }}</option>{% endfor %}</select></label>
+                <label class="pk-bd-f"><span>Категория</span>
+                    <select name="category" class="pk-select" x-model="cat" x-on:change="life = lifeOf[cat] || life">{% for c, l in categories %}<option value="{{ c }}">{{ l }}</option>{% endfor %}</select></label>
+                <label class="pk-bd-f"><span>Ввод в эксплуатацию</span><input type="month" name="start" class="pk-input" x-model="start"></label>
+                <label class="pk-bd-f"><span>Срок, мес.</span><input name="life" class="pk-input" inputmode="numeric" x-model="life" x-bind:disabled="lease"></label>
+                <label class="pk-bd-check pk-cx-lease"><input type="checkbox" name="lease" value="1" x-model="lease">до конца аренды подразделения</label>
+            </div>
+            <div class="pk-cx-fields" x-show="what === 'attach'" style="display:none">
+                <label class="pk-bd-f pk-cx-wide"><span>Объект</span>
+                    <select name="asset" class="pk-select"><option value="">—</option>{% for a in assets %}<option value="{{ a.pk }}">{{ a.name }} · {{ a.start|date:"m.Y" }}</option>{% endfor %}</select></label>
+            </div>
+            <div class="pk-cx-go">
+                <span class="pk-bd-muted" x-text="sel ? 'отмечено групп: ' + sel + ' · ' + sum.toLocaleString('ru-RU', {maximumFractionDigits: 0}) + ' ₽ без НДС' : 'отметьте платежи ниже'"></span>
+                <button class="pk-btn pk-btn-primary" x-bind:disabled="!sel">Выполнить</button>
+            </div>
+        </div>
+
+        <div class="pk-card pk-cx-list">
+            {% for g in groups %}
+                <label class="pk-cx-row">
+                    <input type="checkbox" name="ids" value="{{ g.ids }}" data-net="{{ g.net|floatformat:'2u' }}" data-name="{{ g.name }}" data-dept="{{ g.dept }}" data-cat="{{ g.cat }}" data-life="{{ g.life }}" data-start="{{ g.start|date:'Y-m' }}">
+                    <span class="pk-cx-main">
+                        <b>{{ g.cp }}</b>
+                        <em>{{ g.cf_name }} · {{ g.items|length }} плат. · {{ g.first|date:"d.m.Y" }}{% if g.last != g.first %} – {{ g.last|date:"d.m.Y" }}{% endif %}</em>
+                        <details class="pk-cx-items" onclick="event.stopPropagation()"><summary>платежи</summary>
+                            {% for p in g.items %}<div><span>{{ p.date|date:"d.m.Y" }}</span><span>{{ p.text|truncatechars:140 }}</span><b>{{ p.gross_v }}</b></div>{% endfor %}
+                        </details>
+                    </span>
+                    <span class="pk-cx-dept">{% if g.dept %}{{ g.dept }}{% else %}<i>подразделение не найдено</i>{% endif %}</span>
+                    <span class="pk-cx-sum"><b>{{ g.net_v }}</b><em>с НДС {{ g.gross_v }}</em></span>
+                </label>
+            {% empty %}
+                <div class="pk-dd-empty">Все платежи по капвложениям разобраны</div>
+            {% endfor %}
+        </div>
+    </form>
+</div>
+<script>
+    function pkCx() {
+        return {
+            what: "create", name: "", dept: "", cat: "OTHER", start: "", life: 36, lease: false, sel: 0, sum: 0,
+            lifeOf: {{ life_of|safe }},
+            pick(e) {
+                if (e.target.name !== "ids") return;
+                const boxes = [...this.$root.querySelectorAll("input[name=ids]:checked")];
+                this.sel = boxes.length;
+                this.sum = boxes.reduce((s, b) => s + parseFloat(b.dataset.net || 0), 0);
+                const first = boxes[0];
+                if (first && boxes.length === 1 || (first && !this.name)) {
+                    this.name = first.dataset.name; this.dept = first.dataset.dept; this.cat = first.dataset.cat;
+                    this.life = first.dataset.life;
+                }
+                if (boxes.length) this.start = boxes.map((b) => b.dataset.start).sort().pop();
+            },
+        };
+    }
+</script>
+{% endblock %}

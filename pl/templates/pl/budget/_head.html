@@ -1,0 +1,19 @@
+{# Шапка раздела бюджета: сценарии и переходы #}
+<div class="pk-bd-nav">
+    <div class="pk-seg">
+        <a href="{% url 'admin:pl_budget_edit' v.pk %}" class="pk-seg-item{% if section == 'edit' %} pk-seg-active{% endif %}">P&amp;L</a>
+        <a href="{% url 'admin:pl_budget_cash' v.pk %}" class="pk-seg-item{% if section == 'cash' %} pk-seg-active{% endif %}">Деньги</a>
+        <a href="{% url 'admin:pl_marketingcampaign_calendar' %}?y={{ v.year|stringformat:'d' }}" class="pk-seg-item">Маркетинг</a>
+        <a href="{% url 'admin:pl_budget_compare' v.pk %}" class="pk-seg-item{% if section == 'compare' %} pk-seg-active{% endif %}">Сценарии</a>
+        <a href="{% url 'admin:pl_budget_history' v.pk %}" class="pk-seg-item{% if section == 'history' %} pk-seg-active{% endif %}">История правок</a>
+    </div>
+    <div class="pk-bd-versions">
+        {% for x in versions %}
+            <a href="{% url 'admin:pl_budget_edit' x.pk %}" class="pk-bd-ver{% if x.pk == v.pk %} pk-bd-ver-active{% endif %}">
+                {{ x.name }}{% if x.is_main %}<span class="pk-bd-tag">основной</span>{% endif %}{% if x.locked %}<span class="material-symbols-outlined">lock</span>{% endif %}
+            </a>
+        {% endfor %}
+        {% if versions|length == 1 %}<span class="pk-bd-ver pk-bd-ver-hint" title="Кнопка «Новый сценарий» на странице P&amp;L">другие сценарии — «Новый сценарий»</span>{% endif %}
+        <a href="{% url 'admin:pl_budgetversion_changelist' %}" class="pk-bd-ver pk-bd-ver-all" title="Все бюджеты">все годы</a>
+    </div>
+</div>

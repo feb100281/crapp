@@ -1,0 +1,88 @@
+{% load l10n %}
+<div class="pk-pl-panel">
+    <div class="pk-pl-field">
+        <span class="pk-pl-field-label">Период</span>
+        <div class="pk-seg">
+            {% for y in years %}
+                <a href="?{{ query }}&y={{ y|unlocalize }}" class="pk-seg-item{% if y == year %} pk-seg-active{% endif %}">{{ y|unlocalize }}</a>
+            {% endfor %}
+            <a href="?{{ query }}&y=all" class="pk-seg-item{% if all_years %} pk-seg-active{% endif %}">Весь период</a>
+        </div>
+    </div>
+    <div class="pk-pl-field">
+        <span class="pk-pl-field-label">Колонки</span>
+        <div class="pk-seg">
+            {% for code, label in modes %}
+                <a href="?{{ query_y }}&mode={{ code }}" class="pk-seg-item{% if mode == code %} pk-seg-active{% endif %}">{{ label }}</a>
+            {% endfor %}
+        </div>
+    </div>
+    <div class="pk-pl-field">
+        <span class="pk-pl-field-label">Показать</span>
+        <div class="pk-seg" title="Суммы или доля от выручки той же колонки">
+            {% for code, label in units %}
+                <a href="?{{ query_nounit }}{% if code == 'pct' %}&unit=pct{% endif %}" class="pk-seg-item{% if unit == code %} pk-seg-active{% endif %}">{{ label }}</a>
+            {% endfor %}
+        </div>
+    </div>
+    {% if plan and unit != "pct" %}
+        <div class="pk-pl-field">
+            <span class="pk-pl-field-label">Бюджет</span>
+            <div class="pk-seg" title="Сравнение с бюджетом «{{ plan.name }}»">
+                <a href="?{{ query_nopf }}" class="pk-seg-item{% if not pf %} pk-seg-active{% endif %}">Нет</a>
+                <a href="?{{ query_nopf }}&pf=plan" class="pk-seg-item{% if pf == 'plan' %} pk-seg-active{% endif %}">План</a>
+                <a href="?{{ query_nopf }}&pf=dev" class="pk-seg-item{% if pf == 'dev' %} pk-seg-active{% endif %}">Отклонение</a>
+            </div>
+        </div>
+    {% endif %}
+    <div class="pk-pl-field">
+        <span class="pk-pl-field-label">Общие расходы</span>
+        <div class="pk-seg" title="Оставить в «Общих расходах» или разнести по подразделениям">
+            <a href="?{{ query_noalloc }}&alloc=0" class="pk-seg-item{% if not alloc %} pk-seg-active{% endif %}">До распределения</a>
+            <a href="?{{ query_noalloc }}" class="pk-seg-item{% if alloc %} pk-seg-active{% endif %}">После</a>
+        </div>
+    </div>
+    <form method="get" class="pk-pl-field pk-pl-where">
+        <span class="pk-pl-field-label">{% if part_options %}Месяц и город{% else %}Где{% endif %}</span>
+        <div class="pk-pl-where-row">
+            <input type="hidden" name="y" value="{{ y_param|unlocalize }}">
+            <input type="hidden" name="mode" value="{{ mode }}">
+            {% if not alloc %}<input type="hidden" name="alloc" value="0">{% endif %}
+            {% if unit == "pct" %}<input type="hidden" name="unit" value="pct">{% endif %}
+            {% if pf %}<input type="hidden" name="pf" value="{{ pf }}">{% endif %}
+            {% if part_options %}
+                <select name="p" class="pk-select" onchange="this.form.submit()" title="Подразделения за месяц или квартал">
+                    <option value="">Весь {{ year|unlocalize }} год</option>
+                    {% for code, label in part_options %}<option value="{{ code }}"{% if code == part %} selected{% endif %}>{{ label }}</option>{% endfor %}
+                </select>
+            {% endif %}
+            {% if cities %}
+                <select name="city" class="pk-select" onchange="this.form.submit()">
+                    <option value="">Все города</option>
+                    {% for c in cities %}<option value="{{ c }}"{% if c == city %} selected{% endif %}>{{ c }}</option>{% endfor %}
+                </select>
+            {% endif %}
+            {% if mode != "d" %}
+                <select name="dept" class="pk-select" onchange="this.form.submit()">
+                    <option value="">Все подразделения</option>
+                    {% for d in departments %}
+                        <option value="{{ d }}"{% if d == dept %} selected{% endif %}>{{ d }}</option>
+                    {% endfor %}
+                </select>
+            {% endif %}
+            {% if dept or city %}
+                <a href="?y={{ y_param|unlocalize }}&mode={{ mode }}{% if unit == 'pct' %}&unit=pct{% endif %}" class="pk-seg-reset" title="Все города и подразделения">
+                    <span class="material-symbols-outlined">filter_alt_off</span>
+                </a>
+            {% endif %}
+        </div>
+    </form>
+    {% if not empty %}
+        <div class="pk-pl-panel-end">
+            <a href="?{{ query_full }}&export=xlsx" class="pk-btn pk-btn-excel"><span class="material-symbols-outlined">download</span>Excel</a>
+            <a href="?{{ query_full }}&export=csv" class="pk-btn">CSV</a>
+            {% if plan %}<a href="?{{ query_full }}&export=variance" class="pk-btn" title="Excel: записка и отклонения по статьям с разбором на объём и долю"><span class="material-symbols-outlined">fact_check</span>Справка план-факт</a>{% endif %}
+            <a href="?{{ query_full }}&export=alloc" class="pk-btn" title="Excel-записка: что, кому и по какой базе распределено — с формулами"><span class="material-symbols-outlined">calculate</span>Расчёт распределения</a>
+        </div>
+    {% endif %}
+</div>

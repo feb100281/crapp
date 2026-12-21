@@ -44,6 +44,7 @@ REVENUE_GOODS, REVENUE_CONSIGN, REVENUE_SERVICES = "2101", "2102", "2103"
 COGS_PURCHASE, COGS_EXTRA, COGS_SELLING, COGS_EST, COGS_DUTY = "2201.1", "2201.2", "2201.3", "2201.4", "2201.5"
 FEES = "2204"
 SALARY, CONTRIB = "2401.1", "2401.2"
+GPH_ACC, GPH_FEE_ACC = "2410.2", "2410.3"          # договоры ГПХ (дизайнеры) — отдельно от ФОТ
 FX = "2501"
 
 # виды документов, по которым себестоимость оценивать не нужно (суммовые корректировки)
@@ -151,11 +152,31 @@ class DeptNames:
                     pairs.append((key, d))
         self.pairs = sorted(pairs, key=lambda p: -len(p[0]))      # длинные названия — первыми
 
+    @staticmethod
+    def _flat_starts(text: str) -> tuple[str, set[int]]:
+        """Текст без пробелов и знаков + позиции начал слов (чтобы «склад» не находился в «раскладную»)."""
+        flat, starts, prev = [], set(), False
+        for ch in (text or "").lower().replace("ё", "е"):
+            ok = ("0" <= ch <= "9") or ("a" <= ch <= "z") or ("а" <= ch <= "я")
+            if ok:
+                if not prev:
+                    starts.add(len(flat))
+                flat.append(ch)
+            prev = ok
+        return "".join(flat), starts
+
     def find(self, text: str):
         if not self.pairs or not text:
             return None
-        flat = _squash(text)
-        found = {d.pk: d for key, d in self.pairs if key in flat}
+        flat, starts = self._flat_starts(text)
+        found = {}
+        for key, d in self.pairs:
+            i = flat.find(key)
+            while i != -1:
+                if i in starts:
+                    found[d.pk] = d
+                    break
+                i = flat.find(key, i + 1)
         return next(iter(found.values())) if len(found) == 1 else None   # два магазина в тексте — не угадываем
 
 
@@ -349,6 +370,12 @@ class Mart:
         self.accounts = {a.code: a for a in GLAccount.objects.filter(section__gte=20).select_related("parent")}
         self.agg: dict[tuple, list] = {}
         self.lines: list[PLLine] = []
+
+    def acc_or_none(self, code: str) -> GLAccount | None:
+        try:
+            return self.acc(code)
+        except KeyError:
+            return None
 
     def acc(self, code: str) -> GLAccount:
         if "." in code:
@@ -600,7 +627,9 @@ def build_payroll(mart: Mart, depts: Departments) -> dict:
         else:
             stats["no_dept"] += line.amount
         dept = dept or depts.common
-        code = SALARY if line.kind == FileKind.PAYROLL else CONTRIB
+        code = {FileKind.PAYROLL: SALARY, FileKind.CONTRIB: CONTRIB, "GPH": GPH_ACC, "GPH_FEE": GPH_FEE_ACC}[line.kind]
+        if code in (GPH_ACC, GPH_FEE_ACC) and mart.acc_or_none(code) is None:
+            code = SALARY if code == GPH_ACC else CONTRIB
         mart.add(line.period, dept.name, code, PLSource.PAYROLL, -line.amount, ref=line.employee.name)
         stats[line.kind] += line.amount
     return stats
@@ -673,57 +702,103 @@ def build_accruals(mart: Mart, depts: Departments) -> dict:
 ALLOC_LABEL = {AllocBase.REVENUE: "по выручке", AllocBase.COGS: "по себестоимости"}
 
 
-def allocate(rows, mart: Mart, depts: Departments) -> tuple[list[PLLine], dict]:
+def allocate(rows, mart: Mart, depts: Departments, detail: list | None = None) -> tuple[list[PLLine], dict]:
     """
-    Общие расходы → подразделения пропорционально выручке / себестоимости продаж месяца.
-    На «Общие расходы» встаёт сторно, на подразделения — доли; итог компании не меняется.
-    Месяц без базы (нет продаж) остаётся в «Общих расходах».
+    Распределение по продающим подразделениям, по месяцам:
+      «Общие расходы»            — база по счёту (правила «Распределения общих расходов» / настройки P&L);
+      обслуживающие подразделения (склад, «Распределять по магазинам») — база из карточки подразделения.
+    На источник встаёт сторно, на подразделения — доли; итог компании не меняется.
+    Обслуживающие подразделения долю не получают. Месяц без базы остаётся на источнике.
+    detail — сюда пишется каждая доля (для записки о расчёте).
     """
     default = PLSettings.get().alloc_base
     rules = {r.account.code: r.base for r in AllocRule.objects.select_related("account")}
+    rule_acc = {r.account.code: r.base_account.code for r in AllocRule.objects.select_related("account", "base_account")
+                if r.base == AllocBase.ACCOUNT and r.base_account_id}
     parent = {a.code: (a.parent.code if a.parent else None) for a in mart.accounts.values()}
+    service = {d.name: d.alloc_base for d in Department.objects.filter(alloc_out=True, is_active=True)}
 
-    def base_for(code: str) -> str:
+    def base_for(code: str) -> tuple[str, str]:
         while code:
             if code in rules:
-                return rules[code]
+                return rules[code], rule_acc.get(code, "")
             code = parent.get(code)
-        return default
+        return default, ""
 
-    company, skip = depts.company.name, {depts.company.name, depts.common.name}
+    def in_group(code: str, group: str) -> bool:
+        while code:
+            if code == group:
+                return True
+            code = parent.get(code)
+        return False
+
+    base_groups = set(rule_acc.values())
+    acc_w: dict[str, dict] = {g: defaultdict(lambda: defaultdict(float)) for g in base_groups}
+    company = depts.company.name
+    sources = {company, depts.common.name} if PLSettings.get().unalloc_to_common else {company}
+    skip = {company, depts.common.name, *service}
     weights = {AllocBase.REVENUE: defaultdict(lambda: defaultdict(float)),
                AllocBase.COGS: defaultdict(lambda: defaultdict(float))}
-    pool: dict[tuple, float] = defaultdict(float)
+    pool: dict[tuple, float] = defaultdict(float)          # (месяц, источник, счёт) → сумма
     for r in rows:
         if r.source == PLSource.ALLOC:
             continue
-        if r.department == company:
-            pool[(r.period, r.account_code)] += r.amount
+        if r.department in sources or r.department in service:
+            pool[(r.period, r.department, r.account_code)] += r.amount
         elif r.department not in skip:
             if r.section == Section.REVENUE:
                 weights[AllocBase.REVENUE][r.period][r.department] += r.amount
+                for g in base_groups:
+                    if in_group(r.account_code, g):
+                        acc_w[g][r.period][r.department] += r.amount
             elif r.account_code.startswith("2201"):
                 weights[AllocBase.COGS][r.period][r.department] -= r.amount
 
     out = Mart()
     out.accounts = mart.accounts
     stats = defaultdict(float)
-    for (period, code), amount in pool.items():
-        base = base_for(code)
+    for (period, src, code), amount in sorted(pool.items(), key=lambda x: (x[0][0], x[0][1], x[0][2])):
+        base, base_acc = (service[src], "") if src in service else base_for(code)
+        if base == AllocBase.ACCOUNT and not base_acc:
+            base = AllocBase.REVENUE
+        base_label = f"по выручке счёта {base_acc}" if base == AllocBase.ACCOUNT else base
         if base == AllocBase.NONE or not round(amount, 2):
+            if detail is not None and round(amount, 2):
+                detail.append({"period": period, "src": src, "code": code, "base": base_label, "pool": amount,
+                               "dept": None, "weight": 0.0, "total": 0.0, "why": "счёт не распределяется"})
             continue
-        w = {d: v for d, v in weights[base][period].items() if v > 0}
+        src_w = acc_w[base_acc][period] if base == AllocBase.ACCOUNT else weights[base][period]
+        w = {d: v for d, v in src_w.items() if v > 0}
         total = sum(w.values())
         if total <= 0:
             stats["no_base"] += amount
+            if detail is not None:
+                detail.append({"period": period, "src": src, "code": code, "base": base_label, "pool": amount,
+                               "dept": None, "weight": 0.0, "total": 0.0, "why": "нет базы за месяц (нет продаж)"})
             continue
-        label = ALLOC_LABEL[base]
-        out.add(period, company, code, PLSource.ALLOC, -amount, ref=f"распределено {label}")
-        for d, v in w.items():
+        label = (f"по выручке счёта {base_acc[:4]}" if base == AllocBase.ACCOUNT else ALLOC_LABEL[base])
+        what = "общих расходов" if src == company else f"«{src}»"
+        out.add(period, src, code, PLSource.ALLOC, -amount, ref=f"распределено {label}")
+        for d, v in sorted(w.items()):
             out.add(period, d, code, PLSource.ALLOC, amount * v / total,
-                    ref=f"доля общих расходов {label}: {v / total:.1%}")
+                    ref=f"доля {what} {label}: {v / total:.1%}")
+            if detail is not None:
+                detail.append({"period": period, "src": src, "code": code, "base": base_label, "pool": amount,
+                               "dept": d, "weight": v, "total": total, "why": ""})
         stats["allocated"] += amount
     return out.rows(), stats
+
+
+def alloc_detail(months: list[tuple[int, int]] | None = None) -> tuple[list[dict], dict]:
+    """Подробный расчёт распределения по готовой витрине (без записи) — для записки в Excel."""
+    from datetime import date
+
+    qs = PLLine.objects.exclude(source=PLSource.ALLOC)
+    if months is not None:
+        qs = qs.filter(period__in=[date(y, m, 1) for y, m in months])
+    detail: list[dict] = []
+    allocate(list(qs), Mart(), Departments(print), detail)
+    return detail, {}
 
 
 def refresh_alloc() -> dict:
@@ -765,13 +840,17 @@ def build(log=print) -> dict:
     p = build_payroll(mart, depts)
     b = build_bank(mart, depts)
     a = build_accruals(mart, depts)
+    from .capex import build_depreciation
+
+    dp = build_depreciation(mart, depts)
 
     PLLine.objects.all().delete()
     rows = mart.rows()
     alloc_rows, al = allocate(rows, mart, depts)
     rows += alloc_rows
     PLLine.objects.bulk_create(rows, batch_size=5000)
-    return {"sales": dict(s), "payroll": dict(p), "bank": dict(b), "accruals": dict(a), "alloc": dict(al),
+    return {"sales": dict(s), "payroll": dict(p), "bank": dict(b), "accruals": dict(a), "depr": dict(dp),
+            "alloc": dict(al),
             "rows": len(rows)}
 
 
@@ -784,6 +863,7 @@ EXCLUDED_REASONS = {
     "none": "Статья «Не в P&L»",
     "accrual": "Из начислений — вместо оплаты взяты 1С / ведомости / равномерные начисления",
     "noacc": "«По оплате», но не выбран счёт P&L",
+    "capex": "Капвложения — в P&L амортизацией из реестра капвложений",
 }
 
 
@@ -799,12 +879,14 @@ def excluded(year: int | None = None) -> list[dict]:
         qs = qs.filter(year=year)
     out = []
     for o in qs.only("date", "source", "cf_code", "cf_name", "amount_rub", "description", "cp_name", "inn",
-                     "account_name").iterator(chunk_size=5000):
+                     "account_name", "activity").iterator(chunk_size=5000):
         if not o.amount_rub:
             continue
         m = maps.get(o.cf_code) if o.cf_code else None
         if not o.cf_code:
             reason = "unalloc"
+        elif getattr(o, "activity", None) == 2 and o.amount_rub < 0:
+            reason = "capex"
         elif not m:
             reason = "nomap"
         elif m.mode == PLMode.NONE:

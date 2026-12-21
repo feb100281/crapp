@@ -325,8 +325,55 @@ def parse_analysis(rows: list[tuple]) -> tuple[date, list[dict]]:
                 dept = name
             elif FIO.match(name):
                 add(dept, short_name(re.sub(r"\s+", " ", name)), FileKind.CONTRIB, _f(r[c_ns]))
+    # раздел «по видам начислений»: договоры ГПХ — отдельно от зарплаты (в P&L своей строкой)
+    gph = _gph_part(rows, depts)
+    for (d, n), (amount, fee) in gph.items():
+        for kind, gkind, v in ((FileKind.PAYROLL, GPH, amount), (FileKind.CONTRIB, GPH_FEE, fee)):
+            if not v:
+                continue
+            base = acc.get((d, n, kind), 0.0)
+            take = min(v, base) if base > 0 else 0.0
+            if take:
+                acc[(d, n, kind)] = base - take
+                acc[(d, n, gkind)] = acc.get((d, n, gkind), 0.0) + take
     return period, [{"dept": d, "name": n, "kind": k, "amount": round(a, 2), "position": ""}
-                    for (d, n, k), a in acc.items()]
+                    for (d, n, k), a in acc.items() if round(a, 2)]
+
+
+GPH = "GPH"
+GPH_FEE = "GPH_FEE"
+GPH_TITLE = re.compile(r"^договор\s*\(работ", re.I)
+
+
+def _gph_part(rows: list[tuple], depts: set[str]) -> dict[tuple, tuple[float, float]]:
+    """Начисления «Договор (работы, услуги)»: (подразделение, сотрудник) → (начислено, взносы)."""
+    out: dict[tuple, list] = {}
+    start = next((k for k, r in enumerate(rows) if _s(r[0]) == "Начисление" and
+                  "Начислено всего" in [_s(v) for v in r]), None)
+    if start is None:
+        return {}
+    h = _header_index(rows[start])
+    c_total = h.get("Начислено всего")
+    c_fee = [h[k] for k in ("Взносы до превыш.", "Взносы с превыш.") if k in h]
+    inside, dept = False, ""
+    for r in rows[start + 1:]:
+        name = _s(r[0])
+        if not name or name in ("Подразделение", "Сотрудник"):
+            continue
+        if name.startswith("Итого"):
+            break
+        if FIO.match(name) and name not in depts:
+            if inside:
+                key = (dept, short_name(re.sub(r"\s+", " ", name)))
+                cell = out.setdefault(key, [0.0, 0.0])
+                cell[0] += _f(r[c_total]) if c_total is not None else 0.0
+                cell[1] += sum(_f(r[c]) for c in c_fee)
+        elif name in depts:
+            dept = name
+        else:                                   # вид начисления
+            inside = bool(GPH_TITLE.match(name))
+            dept = ""
+    return {k: (v[0], v[1]) for k, v in out.items()}
 
 
 # ----------------------------------------------------------------------

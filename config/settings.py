@@ -242,3 +242,15 @@ SQLITE_CON = Path(settings.DATABASES["default"]["NAME"]).resolve()
 SQL_FILES_PATH = BASE_DIR / Path("sql")
 JSON_FILES_PATH = BASE_DIR / Path("data/json")
 PARQUET_FILES_PATH = BASE_DIR / Path("data/parquet")
+
+# Почта для рассылки (Gmail: пароль приложения, не пароль аккаунта)
+EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
+EMAIL_HOST = os.getenv("EMAIL_HOST", "smtp.gmail.com")
+EMAIL_PORT = int(os.getenv("EMAIL_PORT", "587"))
+EMAIL_USE_TLS = True
+EMAIL_HOST_USER = os.getenv("EMAIL_HOST_USER", "")
+EMAIL_HOST_PASSWORD = os.getenv("EMAIL_HOST_PASSWORD", "")
+EMAIL_TIMEOUT = 20
+DIGEST_TITLE = os.getenv("DIGEST_TITLE", "Управленческая сводка")
+DEFAULT_FROM_EMAIL = f"{os.getenv('EMAIL_FROM_NAME', DIGEST_TITLE)} <{EMAIL_HOST_USER}>"
+SITE_URL = os.getenv("SITE_URL", "").rstrip("/")      # для ссылок в письмах; пусто — без ссылок

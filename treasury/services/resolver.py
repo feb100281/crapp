@@ -203,6 +203,24 @@ class _Matcher:
             else:
                 self.cp_inn[(r.key, r.direction)] = r.id
 
+        # выплаты людям из расчётной ведомости: начисление уже в зарплате → подстатья «…ГПХ…» той же статьи
+        from pl.models import Employee
+
+        self.payroll = {k for k in (_person_key(n) for n in Employee.objects.values_list("name", flat=True)) if k}
+        self.gph = {}
+        for it in CFItem.objects.filter(name__icontains="ГПХ", children__isnull=True, parent__isnull=False):
+            self.gph[it.parent_id] = it.id
+        self.parent_of = dict(CFItem.objects.filter(parent__isnull=False).values_list("id", "parent_id"))
+
+    def cf_for(self, rule, ln: dict) -> int:
+        """Статья разноски: правило, но выплату человеку из ведомости — в подстатью ГПХ той же статьи."""
+        parent = self.parent_of.get(rule.cf_item_id)
+        target = self.gph.get(parent)
+        if target and target != rule.cf_item_id and ln["direction"] == Direction.OUTFLOW \
+                and _person_key(ln["cp_name"]) in self.payroll:
+            return target
+        return rule.cf_item_id
+
     def _first(self, resolver_id, text):
         folded = text.casefold()
         for rule, check in self.rules.get(resolver_id, ()):
@@ -245,14 +263,25 @@ def _refresh_marts() -> None:
     schedule_cp_audit()
 
 
-def _alloc(rule: ResolverRule, ln: dict) -> BSLineAlloc:
+def _person_key(name: str | None) -> str:
+    """«БАГАЕВ АРСЕН АЛХАЗОВИЧ» и «Багаев А. А.» → «багаев а а». Компании и ИП — пусто."""
+    n = (name or "").lower().replace("ё", "е")
+    if not n or re.search(r"\b(ооо|ао|пао|зао|ип|гкфх|ано|оао)\b|\"", n):
+        return ""
+    words = re.findall(r"[а-яa-z]+", n)
+    if len(words) < 2:
+        return ""
+    return " ".join([words[0], *(w[0] for w in words[1:3])])
+
+
+def _alloc(rule: ResolverRule, ln: dict, cf_item_id: int | None = None) -> BSLineAlloc:
     """Одна разноска на всю сумму строки. Удержанная комиссия / долг
     раскладываются не здесь, а в отчёте ДДС (sql/bs/cash_flow.sql)."""
     return BSLineAlloc(
         line_id=ln["id"],
         direction=ln["direction"],
         amount=ln["amount"],
-        cf_item_id=rule.cf_item_id,
+        cf_item_id=cf_item_id or rule.cf_item_id,
         resolver_rule_id=rule.id,
     )
 
@@ -268,7 +297,7 @@ def _apply(matcher: _Matcher, qs, own_id: int | None = None) -> None:
     for ln in free.values(*LINE_FIELDS):
         rule = matcher.pick(ln, own_id)
         if rule:
-            allocs.append(_alloc(rule, ln))
+            allocs.append(_alloc(rule, ln, matcher.cf_for(rule, ln)))
     BSLineAlloc.objects.bulk_create(allocs, batch_size=2000)
 
 

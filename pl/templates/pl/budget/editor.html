@@ -1,0 +1,195 @@
+{% extends "admin/base_site.html" %}
+{% block content %}
+{% with section="edit" %}
+<div class="pk-cf-page pk-pl-strict pk-bd">
+    {% include "pl/budget/_head.html" %}
+
+    <div class="pk-dash">
+        <div class="pk-hero">
+            <div class="pk-hero-kicker">Бюджет {{ v.year|stringformat:'d' }} · {{ v.name }} · {{ v.get_status_display|lower }}{% if dept %} · {{ dept }}{% endif %}</div>
+            <div class="pk-hero-title">Бюджет доходов и расходов</div>
+            <div class="pk-hero-sub">₽ без НДС. База для сравнения — факт {{ base_window }}{% if v.computed_at %} · пересчитан {{ v.computed_at|date:"d.m H:i" }}{% endif %}{% if campaigns %} · кампаний маркетинга в году: {{ campaigns }}{% endif %}</div>
+        </div>
+        <div class="pk-kpi-grid">
+            {% for k in kpis %}
+                <div class="pk-kpi-card">
+                    <div class="pk-kpi-label">{{ k.label }}</div>
+                    <div class="pk-kpi-value pk-kpi-{{ k.tone }}">{{ k.value }}</div>
+                    {% if k.sub %}<div class="pk-kpi-sub">{{ k.sub }}</div>{% endif %}
+                </div>
+            {% endfor %}
+        </div>
+        <div class="pk-export-bar">
+            {% if not locked %}
+                <form method="post" action="{% url 'admin:pl_budget_do' v.pk 'recalc' %}">{% csrf_token %}<button class="pk-btn"><span class="material-symbols-outlined">refresh</span>Пересчитать</button></form>
+                <form method="post" action="{% url 'admin:pl_budget_do' v.pk 'regen' %}" title="Добавить правила для статей, которые появились в факте после создания бюджета">{% csrf_token %}<button class="pk-btn">Новые статьи из факта</button></form>
+            {% endif %}
+            <form method="post" action="{% url 'admin:pl_budget_do' v.pk 'copy' %}" class="pk-bd-inline" x-data="{ o: false }">
+                {% csrf_token %}
+                <button type="button" class="pk-btn" x-on:click="o = !o" x-show="!o"><span class="material-symbols-outlined">content_copy</span>Новый сценарий</button>
+                <input x-show="o" style="display:none" name="name" class="pk-input" placeholder="Например: Оптимистичный" x-ref="n" x-effect="o && $nextTick(() => $refs.n.focus())">
+                <button x-show="o" style="display:none" class="pk-btn pk-btn-primary">Создать</button>
+            </form>
+            {% if n_cells and not locked %}<form method="post" action="{% url 'admin:pl_budget_do' v.pk 'delete_cells' %}" onsubmit="return confirm('Удалить все ручные суммы P&amp;L ({{ n_cells }})? Их можно будет вернуть в «Истории правок».')">{% csrf_token %}<button class="pk-btn">Сбросить ручные ({{ n_cells }})</button></form>{% endif %}
+            <a href="{% url 'admin:pl_budget_book' v.pk %}" class="pk-btn pk-btn-excel"><span class="material-symbols-outlined">menu_book</span>Книга бюджета, Excel</a>
+            <span class="pk-bd-spacer"></span>
+            {% if locked %}
+                {% if not v.is_main %}<form method="post" action="{% url 'admin:pl_budget_do' v.pk 'main' %}">{% csrf_token %}<button class="pk-btn">Сделать основным</button></form>{% endif %}
+                <form method="post" action="{% url 'admin:pl_budget_do' v.pk 'draft' %}">{% csrf_token %}<button class="pk-btn"><span class="material-symbols-outlined">lock_open</span>Вернуть в черновик</button></form>
+            {% else %}
+                <form method="post" action="{% url 'admin:pl_budget_do' v.pk 'approve' %}">{% csrf_token %}<input type="hidden" name="main" value="1"><button class="pk-btn pk-btn-primary"><span class="material-symbols-outlined">verified</span>Утвердить</button></form>
+            {% endif %}
+        </div>
+    </div>
+
+    <form method="post" action="{% url 'admin:pl_budget_knobs' v.pk %}" class="pk-card pk-bd-knobs">
+        {% csrf_token %}
+        <div class="pk-bd-knobs-title">Допущения<span>общие для всех правил, где процент не задан явно</span></div>
+        <div class="pk-bd-knobs-row">
+            {% for name, label, value, hint in knobs %}
+                <label class="pk-bd-knob{% if hint == 'month' %} pk-bd-knob-m{% endif %}">
+                    <span>{{ label }}</span>
+                    {% if hint == "month" %}
+                        <select name="{{ name }}" class="pk-select" {% if locked %}disabled{% endif %}>
+                            {% for n, m in month_choices %}<option value="{{ n }}"{% if n == value %} selected{% endif %}>{{ m }}</option>{% endfor %}
+                        </select>
+                    {% else %}
+                        <input name="{{ name }}" value="{% if value is not None %}{{ value|floatformat:'-2' }}{% endif %}" class="pk-input" inputmode="decimal" {% if locked %}disabled{% endif %}{% if hint %} title="{{ hint }}" placeholder="{{ hint }}"{% endif %}>
+                    {% endif %}
+                </label>
+            {% endfor %}
+            {% if not locked %}<button class="pk-btn pk-btn-primary">Применить</button>{% endif %}
+        </div>
+    </form>
+
+    <div class="pk-card pk-cf-card" id="pl" x-data='{ "open": {{ open_state|safe }} }'
+         x-init="$nextTick(() => pkCfZebra($el)); $watch('open', () => $nextTick(() => pkCfZebra($el)))">
+        <div class="pk-pl-panel">
+            <form method="get" class="pk-pl-field">
+                <span class="pk-pl-field-label">Подразделение</span>
+                {% if alloc %}<input type="hidden" name="alloc" value="1">{% endif %}
+                {% if unit == "pct" %}<input type="hidden" name="unit" value="pct">{% endif %}
+                <select name="dept" class="pk-select" onchange="this.form.submit()">
+                    <option value="">Вся компания</option>
+                    {% for d in depts %}<option value="{{ d }}"{% if d == dept %} selected{% endif %}>{{ d }}</option>{% endfor %}
+                </select>
+            </form>
+            <div class="pk-pl-field">
+                <span class="pk-pl-field-label">Показать</span>
+                <div class="pk-seg">
+                    <a href="?{{ q_unit }}" class="pk-seg-item{% if unit == 'rub' %} pk-seg-active{% endif %}">₽</a>
+                    <a href="?{{ q_unit }}&unit=pct" class="pk-seg-item{% if unit == 'pct' %} pk-seg-active{% endif %}">% выручки</a>
+                </div>
+            </div>
+            <div class="pk-pl-field">
+                <span class="pk-pl-field-label">Общие расходы</span>
+                <div class="pk-seg">
+                    <a href="?{{ q_alloc }}" class="pk-seg-item{% if not alloc %} pk-seg-active{% endif %}">До распределения</a>
+                    <a href="?{{ q_alloc }}&alloc=1" class="pk-seg-item{% if alloc %} pk-seg-active{% endif %}">После</a>
+                </div>
+            </div>
+            <div class="pk-pl-panel-end pk-bd-legend">
+                <span><i class="pk-bd-sw pk-bd-sw-man"></i>ручная правка</span>
+                <span><i class="pk-bd-sw pk-bd-sw-bad"></i>хуже базы</span>
+            </div>
+        </div>
+        <div class="pk-cf-actions">
+            <button type="button" class="pk-seg-item" x-on:click="Object.keys(open).forEach(k => open[k] = true)">Развернуть всё</button>
+            <button type="button" class="pk-seg-item" x-on:click="Object.keys(open).forEach(k => open[k] = /^s/.test(k))">Свернуть счета</button>
+            <span class="pk-cf-hint">Двойной клик по сумме — своя сумма (расход без минуса; Enter — сохранить, пусто — вернуть расчёт, «500000*» — на все 12 месяцев) · клик по правилу — расчёт на год · «Пересчитать» ручные суммы не трогает</span>
+        </div>
+        <div class="pk-cf-scroll">
+            <table class="pk-cf-table pk-pl-table pk-bd-table" data-cell-url="{% url 'admin:pl_budget_cell' v.pk %}" data-form-url="{% url 'admin:pl_budget_cellform' v.pk %}" data-dept="{{ dept }}">
+                <thead>
+                    <tr>
+                        <th class="pk-cf-name">Статья</th>
+                        <th class="pk-bd-rule">Правило</th>
+                        {% for m in months %}<th class="pk-cf-num">{{ m }}</th>{% endfor %}
+                        <th class="pk-cf-num pk-cf-total">Бюджет</th>
+                        <th class="pk-cf-num pk-bd-base">База</th>
+                        <th class="pk-cf-num pk-bd-delta">Δ</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for r in rows %}
+                        <tr class="pk-cf-{{ r.kind }}" x-show="{{ r.show }}">
+                            <th class="pk-cf-name">
+                                <div class="pk-cf-label">
+                                    {% if r.children %}
+                                        <button type="button" class="pk-cf-toggle" x-on:click="open['{{ r.id }}'] = !open['{{ r.id }}']" x-bind:class="open['{{ r.id }}'] && 'pk-cf-open'">
+                                            <span class="material-symbols-outlined">chevron_right</span>
+                                        </button>
+                                    {% else %}<span class="pk-cf-spacer"></span>{% endif %}
+                                    {% if r.code_short %}<span class="pk-cf-code">{{ r.code_short }}</span>{% endif %}
+                                    <span>{{ r.label }}</span>
+                                </div>
+                            </th>
+                            <td class="pk-bd-rule">
+                                {% if r.code %}
+                                    <a href="#" class="pk-bd-chip{% if not r.rule %} pk-bd-chip-empty{% endif %}" title="{{ r.summary }}"
+                                       hx-get="{% url 'admin:pl_budget_rule' v.pk %}?acc={{ r.code }}&dept={{ dept|urlencode }}" hx-target="#pk-ops-body" onclick="pkOpsOpen()">{{ r.rule|default:"+ правило" }}</a>
+                                {% endif %}
+                            </td>
+                            {% for c in r.cells %}
+                                <td class="pk-cf-num{% if c.neg %} pk-cf-neg{% endif %}{% if c.manual %} pk-bd-man{% endif %}{% if r.editable and not locked %} pk-bd-edit{% endif %}"{% if c.tip %} title="{{ c.tip }}"{% endif %}
+                                    {% if r.editable and not locked %}data-acc="{{ r.code }}" data-m="{{ c.m }}"{% endif %}>{{ c.v }}</td>
+                            {% endfor %}
+                            <td class="pk-cf-num pk-cf-total{% if r.neg %} pk-cf-neg{% endif %}">{{ r.total }}</td>
+                            <td class="pk-cf-num pk-bd-base">{{ r.base }}</td>
+                            <td class="pk-cf-num pk-bd-delta{% if r.bad and r.delta %} pk-bd-bad{% endif %}">{{ r.delta }}</td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+{% include "pl/modal.html" %}
+{% csrf_token %}
+<script>
+    function pkCfZebra(root) {
+        let i = 0;
+        root.querySelectorAll("tbody tr").forEach((tr) => {
+            const leaf = tr.classList.contains("pk-cf-article") || tr.classList.contains("pk-cf-sub");
+            if (!leaf) { i = 0; tr.classList.remove("pk-cf-zebra"); return; }
+            tr.classList.toggle("pk-cf-zebra", tr.style.display !== "none" && i++ % 2 === 1);
+        });
+    }
+    (() => {
+        const table = document.querySelector(".pk-bd-table");
+        const token = document.querySelector("[name=csrfmiddlewaretoken]").value;
+        table.addEventListener("dblclick", (e) => {
+            const td = e.target.closest("td.pk-bd-edit");
+            if (!td || td.querySelector("input")) return;
+            if (!table.dataset.dept) {
+                pkOpsOpen();
+                htmx.ajax("GET", table.dataset.formUrl + "?acc=" + td.dataset.acc + "&m=" + td.dataset.m, "#pk-ops-body");
+                return;
+            }
+            const old = td.textContent.trim();
+            const inp = document.createElement("input");
+            inp.className = "pk-bd-cell-input";
+            inp.value = old.replace(/[()\s\u00a0]/g, "");
+            td.textContent = "";
+            td.appendChild(inp);
+            inp.focus();
+            inp.select();
+            const done = (save) => {
+                if (!save) { td.textContent = old; return; }
+                let val = inp.value.trim(), month = td.dataset.m;
+                if (val.endsWith("*")) { val = val.slice(0, -1); month = "all"; }
+                const body = new URLSearchParams({ dept: table.dataset.dept, acc: td.dataset.acc, month, amount: val });
+                td.classList.add("pk-bd-saving");
+                fetch(table.dataset.cellUrl, { method: "POST", headers: { "X-CSRFToken": token }, body })
+                    .then((r) => r.ok ? location.reload() : r.text().then((t) => { td.textContent = old; td.title = t; td.classList.add("pk-bd-bad"); }));
+            };
+            inp.addEventListener("keydown", (k) => {
+                if (k.key === "Enter") done(true);
+                if (k.key === "Escape") done(false);
+            });
+            inp.addEventListener("blur", () => td.contains(inp) && done(false));
+        });
+    })();
+</script>
+{% endwith %}
+{% endblock %}

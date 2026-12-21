@@ -33,7 +33,7 @@ UNFOLD_SETTINGD = {
     },
     "STYLES": [
         lambda request: static("css/output.css"),
-        lambda request: static("css/cosmo.css") + "?v=68",  # сбросить кэш браузера при правках
+        lambda request: static("css/cosmo.css") + "?v=86",  # сбросить кэш браузера при правках
     ],
     "SIDEBAR": {
         "show_search": True,
@@ -144,6 +144,29 @@ UNFOLD_SETTINGD = {
                         "link": reverse_lazy("admin:dashboard_cpaudit_changelist"),
                         "permission": view("dashboard.cpaudit"),
                     },
+                ],
+            },
+            # Бюджет
+            {
+                "title": "Бюджет",
+                "separator": True,
+                "collapsible": True,
+                "items": [
+                    {"title": "Бюджеты и сценарии", "icon": "request_quote", "link": reverse_lazy("admin:pl_budgetversion_changelist"), "permission": view("pl.budgetversion")},
+                    {"title": "Календарь маркетинга", "icon": "calendar_month", "link": reverse_lazy("admin:pl_marketingcampaign_calendar"), "permission": view("pl.marketingcampaign")},
+                    {"title": "Условия оплат", "icon": "schedule", "link": reverse_lazy("admin:pl_cashterm_changelist"), "permission": view("pl.cashterm")},
+                    {"title": "Рассылка", "icon": "send", "link": reverse_lazy("admin:pl_pulse_send"), "permission": view("pl.notifyrecipient")},
+                ],
+            },
+            # Капвложения
+            {
+                "title": "Капвложения",
+                "separator": True,
+                "collapsible": True,
+                "items": [
+                    {"title": "Реестр капвложений", "icon": "inventory_2", "link": reverse_lazy("admin:pl_asset_changelist"), "permission": view("pl.asset")},
+                    {"title": "Разбор платежей", "icon": "inbox", "link": reverse_lazy("admin:pl_asset_inbox"), "permission": view("pl.asset")},
+                    {"title": "Окупаемость магазинов", "icon": "savings", "link": reverse_lazy("admin:pl_asset_payback"), "permission": view("pl.asset")},
                 ],
             },
             # P&L: справочники и данные 1С

@@ -1,0 +1,47 @@
+{% extends "admin/base_site.html" %}
+{% block content %}
+{% with section="history" %}
+<div class="pk-cf-page pk-pl-strict pk-bd">
+    {% include "pl/budget/_head.html" %}
+    <div class="pk-dash">
+        <div class="pk-hero">
+            <div class="pk-hero-kicker">Бюджет {{ v.year|stringformat:'d' }} · {{ v.name }}</div>
+            <div class="pk-hero-title">История правок</div>
+            <div class="pk-hero-sub">Каждая ручная сумма, смена правила и сброс. «Вернуть» восстанавливает то, что было до правки, и пересчитывает бюджет.</div>
+        </div>
+    </div>
+    <div class="pk-card pk-cf-card">
+        <div class="pk-cf-scroll">
+            <table class="pk-cf-table pk-bd-hist">
+                <thead><tr>
+                    <th>Когда</th><th>Кто</th><th>Что</th><th class="pk-cf-name">Статья</th><th>Подразделение</th><th>Месяц</th>
+                    <th class="pk-cf-num">Было</th><th class="pk-cf-num">Стало</th><th></th>
+                </tr></thead>
+                <tbody>
+                    {% for r in rows %}
+                        <tr{% if r.e.reverted %} class="pk-bd-reverted"{% endif %}>
+                            <td>{{ r.e.at|date:"d.m H:i" }}</td>
+                            <td>{{ r.e.user }}</td>
+                            <td>{{ r.kind }}</td>
+                            <td class="pk-cf-name">{% if r.e.code %}<span class="pk-cf-code">{{ r.e.code }}</span> {% endif %}{{ r.e.label }}</td>
+                            <td>{{ r.e.department }}</td>
+                            <td>{{ r.month }}</td>
+                            <td class="pk-cf-num">{{ r.was }}</td>
+                            <td class="pk-cf-num">{{ r.now }}</td>
+                            <td>
+                                {% if r.e.reverted %}<span class="pk-bd-muted">возвращено</span>
+                                {% elif not locked %}
+                                    <form method="post" action="{% url 'admin:pl_budget_revert' v.pk r.e.pk %}" onsubmit="return confirm('Вернуть как было до этой правки?')">{% csrf_token %}<button class="pk-btn">Вернуть</button></form>
+                                {% endif %}
+                            </td>
+                        </tr>
+                    {% empty %}
+                        <tr><td colspan="9"><div class="pk-dd-empty">Правок пока нет</div></td></tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+{% endwith %}
+{% endblock %}

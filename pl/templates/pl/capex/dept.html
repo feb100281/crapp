@@ -1,0 +1,83 @@
+{% extends "admin/base_site.html" %}
+{% block content %}
+<div class="pk-cf-page pk-pl-strict pk-bd">
+    <div class="pk-dash">
+        <div class="pk-hero">
+            <div class="pk-hero-kicker">Окупаемость · {% if service %}обслуживающее подразделение{% else %}магазин{% endif %}</div>
+            <div class="pk-hero-title">{{ d.name }}</div>
+            <div class="pk-hero-sub">{% if pay %}{{ pay.say|default:"" }}{% elif service %}Вложения обслуживающего подразделения не окупаются сами: его расходы, включая амортизацию, распределяются на магазины.{% endif %} ₽ без НДС.</div>
+        </div>
+        <div class="pk-export-bar">
+            <a href="{{ back_url }}" class="pk-btn"><span class="material-symbols-outlined">arrow_back</span>Все подразделения</a>
+            {% if not service %}
+            <div class="pk-seg">
+                <a href="?alloc=1" class="pk-seg-item{% if alloc %} pk-seg-active{% endif %}">С долей общих расходов</a>
+                <a href="?alloc=0" class="pk-seg-item{% if not alloc %} pk-seg-active{% endif %}">Без них</a>
+            </div>
+            {% endif %}
+            <span class="pk-bd-spacer"></span>
+            <a href="{{ pl_url }}" class="pk-btn"><span class="material-symbols-outlined">table_chart</span>P&amp;L подразделения</a>
+            <a href="?{% if not alloc %}alloc=0&{% endif %}export=xlsx" class="pk-btn pk-btn-excel"><span class="material-symbols-outlined">table_view</span>Excel</a>
+            <button type="button" class="pk-btn" onclick="window.print()"><span class="material-symbols-outlined">print</span>Печать</button>
+        </div>
+    </div>
+
+    <div class="pk-card pk-cf-card">
+        <div class="pk-bd-knobs-title" style="padding:14px 18px 0">По месяцам<span>EBITDA — прибыль до амортизации; накопленная — с первого месяца продаж</span></div>
+        <div class="pk-cf-scroll">
+            <table class="pk-cf-table pk-pl-table">
+                <thead><tr>
+                    <th class="pk-cf-name">Месяц</th>
+                    <th class="pk-cf-num">Выручка</th><th class="pk-cf-num">Валовая прибыль</th>
+                    <th class="pk-cf-num">Расходы подразделения</th>
+                    {% if alloc and not service %}<th class="pk-cf-num">Доля общих расходов</th>{% endif %}
+                    <th class="pk-cf-num pk-cf-total">EBITDA</th><th class="pk-cf-num">Накопленная EBITDA</th>
+                    <th class="pk-cf-num">Амортизация</th><th class="pk-cf-num">После амортизации</th>
+                </tr></thead>
+                <tbody>
+                    {% for r in rows %}
+                        <tr class="pk-cf-article">
+                            <th class="pk-cf-name">{{ r.label }}</th>
+                            <td class="pk-cf-num">{{ r.v.rev }}</td>
+                            <td class="pk-cf-num{% if r.gross < 0 %} pk-cf-neg{% endif %}">{{ r.v.gross }}</td>
+                            <td class="pk-cf-num{% if r.own_cost < 0 %} pk-cf-neg{% endif %}">{{ r.v.own_cost }}</td>
+                            {% if alloc and not service %}<td class="pk-cf-num{% if r.alloc < 0 %} pk-cf-neg{% endif %}">{{ r.v.alloc }}</td>{% endif %}
+                            <td class="pk-cf-num pk-cf-total{% if r.ebitda < 0 %} pk-cf-neg{% endif %}">{{ r.v.ebitda }}</td>
+                            <td class="pk-cf-num{% if r.cum < 0 %} pk-cf-neg{% endif %}">{{ r.v.cum }}</td>
+                            <td class="pk-cf-num{% if r.depr < 0 %} pk-cf-neg{% endif %}">{{ r.v.depr }}</td>
+                            <td class="pk-cf-num{% if r.after < 0 %} pk-cf-neg{% endif %}">{{ r.v.after }}</td>
+                        </tr>
+                    {% empty %}
+                        <tr><td colspan="9"><div class="pk-dd-empty">Нет данных P&amp;L</div></td></tr>
+                    {% endfor %}
+                    {% if rows %}
+                        <tr class="pk-cf-net">
+                            <th class="pk-cf-name">Итого</th>
+                            <td class="pk-cf-num">{{ tot.rev }}</td><td class="pk-cf-num">{{ tot.gross }}</td>
+                            <td class="pk-cf-num">{{ tot.own_cost }}</td>
+                            {% if alloc and not service %}<td class="pk-cf-num">{{ tot.alloc }}</td>{% endif %}
+                            <td class="pk-cf-num pk-cf-total">{{ tot.ebitda }}</td><td></td>
+                            <td class="pk-cf-num">{{ tot.depr }}</td><td class="pk-cf-num">{{ tot.after }}</td>
+                        </tr>
+                    {% endif %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <div class="pk-card pk-cf-card">
+        <div class="pk-bd-knobs-title" style="padding:14px 18px 0">Капвложения · {{ invested }} ₽</div>
+        <table class="pk-cf-table pk-cx-st">
+            <thead><tr><th class="pk-cf-name">Объект</th><th>Ввод</th><th>Срок</th><th class="pk-cf-num">Стоимость</th><th class="pk-cf-num">В месяц</th><th class="pk-cf-num">Остаток</th></tr></thead>
+            <tbody>
+                {% for x in assets %}
+                    <tr><th class="pk-cf-name"><a href="{{ x.url }}" class="pk-cf-link">{{ x.a.name }}</a><div class="pk-bd-muted">{{ x.a.get_category_display }}</div></th>
+                        <td>{{ x.start }}</td><td>{{ x.term }}</td><td class="pk-cf-num">{{ x.cost }}</td><td class="pk-cf-num">{{ x.monthly }}</td><td class="pk-cf-num">{{ x.left }}</td></tr>
+                {% empty %}
+                    <tr><td colspan="6"><div class="pk-dd-empty">Объектов нет</div></td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}

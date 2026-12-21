@@ -60,7 +60,80 @@
             </div>
             {% endif %}
         </div>
+
+        {% if hero_dds or hero_pl %}
+        <div class="cx-hero-side">
+            {% if hero_dds %}
+            <a href="{{ links.cash_flow|default:'#' }}" class="cx-hero-card">
+                <div class="cx-hero-card-title"><span class="material-symbols-outlined">swap_vert</span>{{ hero_dds.title }}</div>
+                <div class="cx-hero-card-grid">
+                    <span><em>Поступления</em><b>{{ hero_dds.in }}</b></span>
+                    <span><em>Платежи</em><b>{{ hero_dds.out }}</b></span>
+                    <span><em>Чистый поток</em><b class="{% if hero_dds.neg %}cx-hero-neg{% endif %}">{{ hero_dds.net }}</b></span>
+                </div>
+                {% if hero_dds.top %}<div class="cx-hero-card-list">{% for t in hero_dds.top %}<span><i>{{ t.name }}</i><u>{{ t.v }}</u></span>{% endfor %}</div>{% endif %}
+            </a>
+            {% endif %}
+            {% if hero_pl %}
+            <a href="{{ hero_pl.url }}" class="cx-hero-card">
+                <div class="cx-hero-card-title"><span class="material-symbols-outlined">monitoring</span>{{ hero_pl.title }}</div>
+                <div class="cx-hero-card-grid">
+                    <span><em>Выручка</em><b>{{ hero_pl.rev }}</b><small>{{ hero_pl.rev_d }}</small></span>
+                    <span><em>Валовая маржа</em><b>{{ hero_pl.margin }}</b></span>
+                    <span><em>EBITDA</em><b class="{% if hero_pl.ebitda_neg %}cx-hero-neg{% endif %}">{{ hero_pl.ebitda }}</b><small>{{ hero_pl.ebitda_pct }} выручки</small></span>
+                </div>
+            </a>
+            {% endif %}
+        </div>
+        {% endif %}
     </section>
+
+    {# ---------------- финансовый пульс ---------------- #}
+    {% if pulse and not pulse_full and pulse.signals %}
+    <div class="cx-heading">
+        <span class="material-symbols-outlined">fact_check</span>Проверка данных
+        <span class="cx-heading-note">выписки на {{ pulse.on|date:"d.m.Y" }}</span>
+    </div>
+    <div class="cx-pulse-side cx-pulse-checks">
+        {% for s in pulse.signals %}
+            <a href="{{ s.url|default:'#' }}" class="pk-ps-sig pk-ps-{{ s.level }}"><span class="material-symbols-outlined">{{ s.icon }}</span><span><b>{{ s.title }}</b>{% if s.note %}<em>{{ s.note }}</em>{% endif %}</span></a>
+        {% endfor %}
+    </div>
+    {% endif %}
+    {% if pulse and pulse_full %}
+    <div class="cx-heading">
+        <span class="material-symbols-outlined">ecg_heart</span>{{ pulse_title }}
+        <span class="cx-heading-note">данные на {{ pulse.on|date:"d.m.Y" }}{% if pulse.budget %} · бюджет {{ pulse.budget }}{% endif %} · видно только вам</span>
+    </div>
+    <div class="cx-pulse">
+        <div class="cx-pulse-kpis">
+            {% for k in pulse.kpis %}
+                <a href="{{ k.url|default:'#' }}" class="cx-pulse-kpi">
+                    <span class="cx-pulse-kpi-top"><span class="material-symbols-outlined">{{ k.icon }}</span>{{ k.label }}</span>
+                    <b class="{% if k.tone == 'neg' %}cx-neg{% endif %}">{{ k.value }}</b>
+                    <em>{{ k.sub }}</em>
+                    {% if k.rows %}<span class="cx-pulse-rows">{% for r in k.rows|slice:":7" %}<span><i>{{ r.label }}</i><u>{{ r.text }}</u>{% if r.cur_text %}<small>{{ r.cur_text }}</small>{% endif %}</span>{% endfor %}</span>{% endif %}
+                </a>
+            {% endfor %}
+        </div>
+        <div class="cx-pulse-side">
+            <div class="cx-panel-title"><span class="material-symbols-outlined">notification_important</span>Требует внимания{% if pulse.signals %} · {{ pulse.signals|length }}{% endif %}</div>
+            <div class="cx-pulse-list">
+                {% for s in pulse.signals %}
+                    <a href="{{ s.url|default:'#' }}" class="pk-ps-sig pk-ps-{{ s.level }}"><span class="material-symbols-outlined">{{ s.icon }}</span><span><b>{{ s.title }}</b>{% if s.note %}<em>{{ s.note }}</em>{% endif %}</span></a>
+                {% empty %}
+                    <div class="cx-row cx-muted">Всё спокойно: превышений и проблем с данными нет</div>
+                {% endfor %}
+            </div>
+            {% if pulse_send_url %}
+            <div class="cx-pulse-foot">
+                <span>{% if last_send %}последняя рассылка {{ last_send.at|date:"d.m H:i" }}{% else %}рассылок ещё не было{% endif %}</span>
+                <a href="{{ pulse_send_url }}?next={{ request.path|urlencode }}" class="cx-pulse-send"><span class="material-symbols-outlined">send</span>Данные проверены — разослать</a>
+            </div>
+            {% endif %}
+        </div>
+    </div>
+    {% endif %}
 
     {# ---------------- сводка ---------------- #}
     {% if kpi_count %}

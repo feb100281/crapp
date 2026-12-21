@@ -1,0 +1,69 @@
+{# Правило расчёта строки бюджета: фрагмент для модалки #}
+<form class="pk-bd-ruleform" hx-post="{% url 'admin:pl_budget_rule' v.pk %}" hx-target="#pk-bd-rule-msg"
+      x-data='{ m: "{{ line.method|default:"LY" }}", f: {{ fields|safe }}, pl: {{ pct_labels|safe }}, al: {{ amount_labels|safe }}, h: {{ help|safe }} }'>
+    {% csrf_token %}
+    <input type="hidden" name="dept" value="{{ dept }}">
+    {% if acc %}<input type="hidden" name="acc" value="{{ acc.code }}">{% endif %}
+    <div class="pk-ops-head">
+        <div class="pk-hero-kicker">Бюджет {{ v.year|stringformat:'d' }} · {{ v.name }}</div>
+        <div class="pk-ops-title">{% if acc %}{{ acc.code }} {{ acc.name }}{% else %}Новая строка{% endif %}</div>
+        <div class="pk-ops-sub">{% if dept %}{{ dept }}{% if not own %} · строки нет — будет создана{% endif %}{% else %}Все подразделения, где есть эта статья ({{ siblings|length }}){% endif %}</div>
+    </div>
+
+    {% if not acc %}
+        <label class="pk-bd-f"><span>Счёт P&amp;L</span>
+            <select name="new_acc" class="pk-select">{% for a in accounts %}<option value="{{ a.code }}">{{ a.code }} {{ a.name }}</option>{% endfor %}</select>
+        </label>
+    {% endif %}
+
+    <div class="pk-bd-methods">
+        {% for code, label in methods %}
+            <label class="pk-bd-method" x-bind:class="m === '{{ code }}' && 'pk-bd-method-on'">
+                <input type="radio" name="method" value="{{ code }}" x-model="m" {% if locked %}disabled{% endif %}>{{ label }}
+            </label>
+        {% endfor %}
+    </div>
+    <div class="pk-bd-help" x-text="h[m]"></div>
+
+    <div class="pk-bd-fields">
+        <label class="pk-bd-f" x-show="f[m].includes('pct')"><span x-text="pl[m] || 'Процент'"></span>
+            <input name="pct" class="pk-input" inputmode="decimal" value="{% if line.pct is not None %}{{ line.pct|floatformat:'-3' }}{% endif %}" x-bind:placeholder="['LY', 'AVG', 'FIXED'].includes(m) ? 'из допущений' : 'как в базе'"></label>
+        <label class="pk-bd-f" x-show="f[m].includes('amount')"><span x-text="al[m] || 'Сумма, ₽'"></span>
+            <input name="amount" class="pk-input" inputmode="decimal" value="{% if line.amount is not None %}{{ line.amount|floatformat:'0' }}{% endif %}" placeholder="по базе"></label>
+        <label class="pk-bd-f" x-show="f[m].includes('from_month')"><span x-text="m === 'NEW' ? 'Открытие' : 'Индексация с месяца'"></span>
+            <select name="from_month" class="pk-select"><option value="">—</option>
+                {% for n, mm in months %}<option value="{{ n }}"{% if line.from_month == n %} selected{% endif %}>{{ mm }}</option>{% endfor %}
+            </select></label>
+        <label class="pk-bd-f" x-show="f[m].includes('ref_account')"><span>От статьи</span>
+            <select name="ref_account" class="pk-select"><option value="">—</option>
+                {% for a in accounts %}<option value="{{ a.code }}"{% if line.ref_account_id == a.pk %} selected{% endif %}>{{ a.code }} {{ a.name }}</option>{% endfor %}
+            </select></label>
+        <label class="pk-bd-f" x-show="f[m].includes('area')"><span>Площадь, м²</span>
+            <input name="area" class="pk-input" inputmode="decimal" value="{% if line.area is not None %}{{ line.area|floatformat:'-1' }}{% endif %}"></label>
+        <label class="pk-bd-f" x-show="f[m].includes('ramp')"><span>Выход на полную, мес.</span>
+            <input name="ramp" class="pk-input" inputmode="numeric" value="{{ line.ramp|default_if_none:'' }}" placeholder="3"></label>
+        <label class="pk-bd-f pk-bd-f-wide"><span>Комментарий</span>
+            <input name="note" class="pk-input" value="{{ line.note|default:'' }}" maxlength="300" placeholder="Почему так — попадёт в книгу бюджета"></label>
+    </div>
+
+    {% if line.summary %}<div class="pk-bd-now"><b>Сейчас:</b> {{ line.summary }}</div>{% endif %}
+
+    {% if siblings and dept %}
+        <details class="pk-bd-sib"><summary>Эта статья в других подразделениях ({{ siblings|length }})</summary>
+            {% for s in siblings %}<div><span>{{ s.department.name }}</span><b>{{ s.chip|default:s.get_method_display }}</b></div>{% endfor %}
+        </details>
+    {% endif %}
+
+    {% if not locked %}
+        <div class="pk-bd-actions">
+            {% if dept %}
+                <label class="pk-bd-check"><input type="checkbox" name="scope" value="all">применить ко всем подразделениям с этой статьёй</label>
+            {% endif %}
+            {% if cells_n %}<label class="pk-bd-check"><input type="checkbox" name="clear_cells" value="1" onchange="if (this.checked && !confirm('Ручные суммы этой статьи ({{ cells_n }}) будут удалены при сохранении. Их можно вернуть в «Истории правок». Продолжить?')) this.checked = false">сбросить ручные правки ({{ cells_n }})</label>{% endif %}
+            <button type="submit" class="pk-btn pk-btn-primary">Сохранить и пересчитать</button>
+        </div>
+    {% else %}
+        <div class="pk-bd-now">Бюджет утверждён — чтобы менять, верните его в черновик.</div>
+    {% endif %}
+    <div id="pk-bd-rule-msg"></div>
+</form>

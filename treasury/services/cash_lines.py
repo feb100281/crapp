@@ -108,6 +108,21 @@ def sync_cash_lines(rows: list[dict], files: list[dict], log=print) -> dict:
         ))
     CashLine.objects.bulk_create(new, batch_size=1000)
 
+    # уже загруженные строки: сальдо 1С и файл — из последней выгрузки
+    # (если бухгалтер провёл документ задним числом, текущее сальдо у последующих строк меняется)
+    fresh = {rr: r for rr, r in zip(ids, rows) if rr in existing}
+    upd = []
+    for line in CashLine.objects.filter(rr_id__in=list(fresh)).only("pk", "rr_id", "balance_1c", "source_file"):
+        r = fresh[line.rr_id]
+        bal = None if r["balance"] is None else Decimal(f"{r['balance']:.2f}")
+        src = (r["source_file"] or "")[:300]
+        if line.balance_1c != bal or (src and line.source_file != src):
+            line.balance_1c, line.source_file = bal, src or line.source_file
+            upd.append(line)
+    if upd:
+        CashLine.objects.bulk_update(upd, ["balance_1c", "source_file"], batch_size=1000)
+        log(f"Обновлено сальдо 1С у загруженных ранее строк: {len(upd)}")
+
     # «есть в 1С»: строки базы за периоды выгрузки, которых в выгрузке нет
     current = set(ids)
     gone = 0

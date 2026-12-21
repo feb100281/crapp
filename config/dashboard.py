@@ -221,7 +221,39 @@ def dashboard_callback(request, context):
         except DatabaseError:
             pass
 
+    # финансовый пульс: план-факт, бюджет денег, качество данных
+    pulse = None
+    finance = user.is_superuser            # управленческая сводка — только владельцу системы
+    pulse_full = finance
+    if finance or can_view(user, "dashboard.cashcheck") or can_view(user, "dashboard.cashbalanceday") \
+            or can_view(user, "pl.plline"):
+        try:
+            from pl.services.pulse import build as build_pulse
+
+            pulse = build_pulse(user, finance=finance)
+        except DatabaseError:
+            pulse = None
+    can_send = finance and user.has_perm("pl.change_notifyrecipient")
+    last_send = None
+    if pulse and can_send:
+        from pl.models_notify import NotifySend
+
+        last_send = NotifySend.objects.first()
+
+    hero_dds = hero_pl = None
+    if pulse and can_view(user, "pl.plline"):
+        try:
+            from pl.services.pulse import hero_dds as _hd, hero_pl as _hp
+
+            hero_dds, hero_pl = _hd(pulse.on), _hp()
+        except DatabaseError:
+            pass
     context.update({
+        "hero_dds": hero_dds, "hero_pl": hero_pl,
+        "pulse": pulse, "pulse_full": pulse_full,
+        "pulse_title": __import__("pl.services.pulse", fromlist=["title"]).title(),
+        "pulse_send_url": reverse("admin:pl_pulse_send") if can_send else "",
+        "last_send": last_send,
         "cards": cards,
         "updates": updates,
         "visitors": visitors,

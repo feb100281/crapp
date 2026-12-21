@@ -98,7 +98,7 @@ LEVELS = {"activity": 1, "article": 2, "sub": 3, "net": "band"}
 
 def report_book(report: dict, period_name: str, coverage: str) -> Book:
     book = Book("Отчёт о прибылях и убытках", subtitle=period_name, params="₽ без НДС")
-    for label, value, _ in report["kpi_values"][:4]:
+    for label, value, *_ in report["kpi_values"][:4]:
         book.kpi(label, value, period_name)
     rows = []
     for r in report["table"]:

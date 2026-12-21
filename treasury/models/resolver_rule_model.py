@@ -41,7 +41,7 @@ class ResolverRule(models.Model):
 
     cf_item = models.ForeignKey(
         CFItem,
-        on_delete=models.PROTECT,
+        on_delete=models.CASCADE,          # удаляется вместе со статьёй
         related_name="resolver_rules",
         verbose_name="Статья",
     )

@@ -1,0 +1,139 @@
+{% extends "admin/base_site.html" %}
+{% block content %}
+{% with section="cash" %}
+<div class="pk-cf-page pk-pl-strict pk-bd">
+    {% include "pl/budget/_head.html" %}
+    <div class="pk-dash">
+        <div class="pk-hero">
+            <div class="pk-hero-kicker">Бюджет {{ v.year|stringformat:'d' }} · {{ v.name }}</div>
+            <div class="pk-hero-title">Бюджет движения денег</div>
+            <div class="pk-hero-sub">₽ с НДС, по статьям ДДС — как в отчёте ДДС. Суммы посчитаны из бюджета P&amp;L по долям оплат базы {{ base_window }}; любую можно заменить своей.</div>
+        </div>
+        <div class="pk-kpi-grid">
+            {% for k in kpis %}
+                <div class="pk-kpi-card">
+                    <div class="pk-kpi-label">{{ k.label }}</div>
+                    <div class="pk-kpi-value pk-kpi-{{ k.tone }}">{{ k.value }}</div>
+                    {% if k.sub %}<div class="pk-kpi-sub">{{ k.sub }}</div>{% endif %}
+                </div>
+            {% endfor %}
+        </div>
+        <div class="pk-export-bar">
+            {% if not v.locked %}
+                <form method="post" action="{% url 'admin:pl_budget_cash_cell' v.pk %}" class="pk-bd-inline">
+                    {% csrf_token %}<input type="hidden" name="back" value="1"><input type="hidden" name="month" value="1"><input type="hidden" name="amount" value="0">
+                    <select name="cf" class="pk-select" required>
+                        <option value="">+ статья ДДС: кредит, налог, вложение…</option>
+                        {% for code, name in free %}<option value="{{ code }}">{{ code }} {{ name }}</option>{% endfor %}
+                    </select>
+                    <button class="pk-btn">Добавить строку</button>
+                </form>
+                {% if n_manual %}<form method="post" action="{% url 'admin:pl_budget_do' v.pk 'delete_cash_cells' %}" onsubmit="return confirm('Удалить все ручные суммы бюджета денег ({{ n_manual }})? Их можно будет вернуть в «Истории правок».')">{% csrf_token %}<button class="pk-btn" title="Вернуть все ячейки к расчёту из P&amp;L">Сбросить ручные ({{ n_manual }})</button></form>{% endif %}
+            {% endif %}
+            <span class="pk-bd-spacer"></span>
+            <a href="{{ terms_url }}" class="pk-btn"><span class="material-symbols-outlined">schedule</span>Условия оплат</a>
+            {% if cb.gaps %}<a href="{{ map_url }}" class="pk-btn pk-bd-btn-warn"><span class="material-symbols-outlined">link_off</span>Без статьи ДДС: {{ cb.gaps }}</a>{% endif %}
+        </div>
+    </div>
+
+    <div class="pk-card pk-cf-card" x-data='{ "open": {{ open_state|safe }} }'>
+        <div class="pk-cf-actions">
+            <button type="button" class="pk-seg-item" x-on:click="Object.keys(open).forEach(k => open[k] = true)">Развернуть всё</button>
+            <button type="button" class="pk-seg-item" x-on:click="Object.keys(open).forEach(k => open[k] = !/r/.test(k))">Свернуть статьи</button>
+            <span class="pk-cf-hint">{% if v.locked %}Бюджет утверждён — правки закрыты{% else %}Двойной клик по сумме — своя сумма (выплаты — положительным числом). Enter — сохранить, пусто — вернуть расчёт, «*» в конце (например 500000*) — на все 12 месяцев{% endif %}</span>
+        </div>
+        <div class="pk-cf-scroll">
+            <table class="pk-cf-table pk-pl-table pk-bd-table" data-cell-url="{% url 'admin:pl_budget_cash_cell' v.pk %}">
+                <thead><tr>
+                    <th class="pk-cf-name">Статья ДДС</th>
+                    {% for m in months %}<th class="pk-cf-num">{{ m }}</th>{% endfor %}
+                    <th class="pk-cf-num pk-cf-total">Год</th>
+                    <th class="pk-cf-num pk-bd-base" title="Факт ДДС за 12 месяцев базы">База</th>
+                </tr></thead>
+                <tbody>
+                    <tr class="pk-cf-balance">
+                        <th class="pk-cf-name"><div class="pk-cf-label"><span class="pk-cf-spacer"></span><span>Остаток на начало</span></div></th>
+                        {% for b in bal_open %}<td class="pk-cf-num{% if b.neg %} pk-cf-neg{% endif %}">{{ b.v }}</td>{% endfor %}
+                        <td class="pk-cf-num pk-cf-total"></td><td class="pk-cf-num pk-bd-base"></td>
+                    </tr>
+                    {% for r in rows %}
+                        <tr class="pk-cf-{% if r.kind == 'gap' %}unalloc{% elif r.kind == 'gaprow' %}sub pk-bd-gap{% else %}{{ r.kind }}{% endif %} pk-cf-l{{ r.level }}" x-show="{{ r.show }}">
+                            <th class="pk-cf-name"><div class="pk-cf-label">
+                                {% if r.children %}
+                                    <button type="button" class="pk-cf-toggle" x-on:click="open['{{ r.id }}'] = !open['{{ r.id }}']" x-bind:class="open['{{ r.id }}'] && 'pk-cf-open'"><span class="material-symbols-outlined">chevron_right</span></button>
+                                {% else %}<span class="pk-cf-spacer"></span>{% endif %}
+                                {% if r.code %}<span class="pk-cf-code">{{ r.code }}</span>{% endif %}<span>{{ r.label }}</span>
+                            </div></th>
+                            {% for c in r.cells %}<td class="pk-cf-num{% if c.neg %} pk-cf-neg{% endif %}{% if c.manual %} pk-bd-man{% endif %}{% if r.editable %} pk-bd-edit{% endif %}"{% if r.editable %} data-cf="{{ r.cf }}" data-m="{{ c.m }}"{% endif %}{% if c.tip %} title="{{ c.tip }}"{% endif %}>{{ c.v }}</td>{% endfor %}
+                            <td class="pk-cf-num pk-cf-total{% if r.neg %} pk-cf-neg{% endif %}">{{ r.total }}</td>
+                            <td class="pk-cf-num pk-bd-base">{{ r.base_v }}</td>
+                        </tr>
+                    {% endfor %}
+                    <tr class="pk-cf-net">
+                        <th class="pk-cf-name"><div class="pk-cf-label"><span class="pk-cf-spacer"></span><span>Чистый денежный поток</span></div></th>
+                        {% for c in net %}<td class="pk-cf-num{% if c.neg %} pk-cf-neg{% endif %}">{{ c.v }}</td>{% endfor %}
+                        <td class="pk-cf-num pk-cf-total">{{ net_total }}</td><td class="pk-cf-num pk-bd-base"></td>
+                    </tr>
+                    <tr class="pk-cf-balance">
+                        <th class="pk-cf-name"><div class="pk-cf-label"><span class="pk-cf-spacer"></span><span>Остаток на конец</span></div></th>
+                        {% for b in bal %}<td class="pk-cf-num{% if b.neg %} pk-cf-neg{% endif %}{% if b.low %} pk-bd-low{% endif %}">{{ b.v }}</td>{% endfor %}
+                        <td class="pk-cf-num pk-cf-total"></td><td class="pk-cf-num pk-bd-base"></td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <details class="pk-card pk-bd-explain">
+        <summary>Откуда суммы: статьи P&amp;L → статьи ДДС ({{ explain|length }})</summary>
+        <table class="pk-cf-table">
+            <thead><tr><th class="pk-cf-name">Статья P&amp;L</th><th>Статьи ДДС и доли</th><th>Сдвиг, мес.</th><th>НДС</th><th class="pk-cf-num">Бюджет P&amp;L, ₽</th></tr></thead>
+            <tbody>
+                {% for e in explain %}
+                    <tr{% if e.cf == "—" %} class="pk-bd-gap"{% endif %}>
+                        <th class="pk-cf-name"><span class="pk-cf-code">{{ e.code }}</span> {{ e.name }}</th>
+                        <td>{{ e.cf }}<div class="pk-bd-muted">{{ e.how }}</div></td>
+                        <td>{{ e.lag }}</td><td>{% if e.vat %}да{% else %}нет{% endif %}</td>
+                        <td class="pk-cf-num">{{ e.total_v }}</td>
+                    </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+        <div class="pk-bd-muted" style="padding:10px 18px">Сдвиг за декабрь переносится на январь того же года. НДС к уплате (НДС с выручки − НДС в расходах) — в ЕНП следующим месяцем.</div>
+    </details>
+</div>
+{% csrf_token %}
+<script>
+    (() => {
+        const table = document.querySelector(".pk-bd-table");
+        const token = document.querySelector("[name=csrfmiddlewaretoken]").value;
+        table.addEventListener("dblclick", (e) => {
+            const td = e.target.closest("td.pk-bd-edit");
+            if (!td || td.querySelector("input")) return;
+            const old = td.textContent.trim();
+            const inp = document.createElement("input");
+            inp.className = "pk-bd-cell-input";
+            inp.value = old.replace(/[()\s\u00a0]/g, "");
+            td.textContent = "";
+            td.appendChild(inp);
+            inp.focus();
+            inp.select();
+            const done = (save) => {
+                if (!save) { td.textContent = old; return; }
+                let val = inp.value.trim(), month = td.dataset.m;
+                if (val.endsWith("*")) { val = val.slice(0, -1); month = "all"; }
+                const body = new URLSearchParams({ cf: td.dataset.cf, month, amount: val });
+                td.classList.add("pk-bd-saving");
+                fetch(table.dataset.cellUrl, { method: "POST", headers: { "X-CSRFToken": token }, body })
+                    .then((r) => r.ok ? location.reload() : r.text().then((t) => { td.textContent = old; td.title = t; td.classList.add("pk-bd-bad"); }));
+            };
+            inp.addEventListener("keydown", (k) => {
+                if (k.key === "Enter") done(true);
+                if (k.key === "Escape") done(false);
+            });
+            inp.addEventListener("blur", () => td.contains(inp) && done(false));
+        });
+    })();
+</script>
+{% endwith %}
+{% endblock %}

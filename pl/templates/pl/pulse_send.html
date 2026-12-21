@@ -1,0 +1,54 @@
+{% extends "admin/base_site.html" %}
+{% block content %}
+<div class="pk-cf-page pk-pl-strict pk-bd">
+    <div class="pk-dash">
+        <div class="pk-hero">
+            <div class="pk-hero-kicker">Рассылка · данные на {{ p.on|date:"d.m.Y" }}{% if p.budget %} · бюджет {{ p.budget }}{% endif %}</div>
+            <div class="pk-hero-title">{{ pulse_title }}</div>
+            <div class="pk-hero-sub">Проверьте, что и кому уйдёт. Сводку получают те, кто подписан на всю компанию; руководители подразделений — только сигналы своих подразделений. Уже отправленный сигнал повторяется, только если вырос.</div>
+        </div>
+        <div class="pk-export-bar">
+            <form method="post">{% csrf_token %}<input type="hidden" name="next" value="{{ request.GET.next }}">
+                <button class="pk-btn pk-btn-primary"{% if not letters %} disabled{% endif %}><span class="material-symbols-outlined">send</span>Данные проверены — разослать</button></form>
+            <a href="{{ recipients_url }}" class="pk-btn">Получатели ({{ letters|length }})</a>
+            <a href="{{ add_url }}" class="pk-btn"><span class="material-symbols-outlined">person_add</span>Добавить</a>
+            <a href="{{ history_url }}" class="pk-btn">История</a>
+            {% if last %}<span class="pk-bd-muted">последняя отправка {{ last.at|date:"d.m H:i" }} · доставлено {{ last.sent }}{% if last.failed %} · ошибок {{ last.failed }}{% endif %}</span>{% endif %}
+        </div>
+    </div>
+
+    <div class="pk-ps-grid">
+        <div class="pk-card pk-ps-col">
+            <div class="pk-bd-knobs-title">Сводка</div>
+            {% for k in p.kpis %}
+                <div class="pk-ps-kpi"><span>{{ k.label }}</span><b class="{% if k.tone == 'neg' %}pk-bd-bad{% endif %}">{{ k.value }}</b><em>{{ k.sub }}</em></div>
+                {% for r in k.rows %}<div class="pk-ps-kpi pk-ps-sub"><span>{{ r.label }}</span><b>{{ r.text }}</b><em>{{ r.cur_text }}</em></div>{% endfor %}
+            {% endfor %}
+            <a href="{% url 'admin:pl_pulse_preview' %}" target="_blank" class="pk-btn" style="margin-top:12px"><span class="material-symbols-outlined">mail</span>Как выглядит письмо</a>
+            <div class="pk-bd-knobs-title" style="margin-top:16px">Сигналы ({{ p.signals|length }})</div>
+            {% for s in p.signals %}
+                <a href="{{ s.url|default:'#' }}" class="pk-ps-sig pk-ps-{{ s.level }}"><span class="material-symbols-outlined">{{ s.icon }}</span><span><b>{{ s.title }}</b>{% if s.note %}<em>{{ s.note }}</em>{% endif %}</span></a>
+            {% empty %}
+                <div class="pk-bd-muted">Всё спокойно</div>
+            {% endfor %}
+        </div>
+        <div class="pk-card pk-ps-col">
+            <div class="pk-bd-knobs-title">Кому уйдёт</div>
+            {% for l in letters %}
+                <div class="pk-ps-to{% if l.empty or not l.channels %} pk-ps-to-off{% endif %}">
+                    <div><b>{{ l.recipient.name }}</b>
+                        <em>{% for c in l.channels %}{% if c == "telegram" %}Telegram{% else %}{{ l.recipient.email }}{% endif %}{% if not forloop.last %} · {% endif %}{% empty %}нет канала — укажите Telegram или почту{% endfor %}</em></div>
+                    <div class="pk-ps-what">
+                        {% if l.digest %}<span class="pk-ps-tag">сводка</span>{% endif %}
+                        {% if l.signals %}<span class="pk-ps-tag pk-ps-tag-bad">сигналов: {{ l.signals|length }}</span>{% endif %}
+                        {% if l.skipped %}<span class="pk-ps-tag pk-ps-tag-off" title="уже уходили и не выросли">повторов не будет: {{ l.skipped }}</span>{% endif %}
+                        {% if l.empty %}<span class="pk-ps-tag pk-ps-tag-off">нечего отправлять</span>{% endif %}
+                    </div>
+                </div>
+            {% empty %}
+                <div class="pk-dd-empty">Получателей пока нет. <a href="{{ add_url }}" class="pk-cf-link">Добавьте себя</a> — Telegram из подключённых к боту или почту.</div>
+            {% endfor %}
+        </div>
+    </div>
+</div>
+{% endblock %}

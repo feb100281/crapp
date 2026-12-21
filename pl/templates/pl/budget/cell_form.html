@@ -1,0 +1,42 @@
+{# Ручная сумма с уровня «Вся компания»: выбор подразделения #}
+<form class="pk-bd-ruleform" hx-post="{% url 'admin:pl_budget_cell' v.pk %}" hx-target="#pk-bd-cell-msg"
+      x-data="{ dept: '{{ rows.0.d|default:''|escapejs }}' }">
+    {% csrf_token %}
+    <input type="hidden" name="acc" value="{{ acc.code }}">
+    <input type="hidden" name="month" value="{{ m }}">
+    <div class="pk-ops-head">
+        <div class="pk-hero-kicker">Бюджет {{ v.year|stringformat:'d' }} · {{ v.name }} · {{ month }}</div>
+        <div class="pk-ops-title">{{ acc.code }} {{ acc.name }}</div>
+        <div class="pk-ops-sub">Своя сумма записывается в одно подразделение. Выберите, в какое.</div>
+    </div>
+    <div class="pk-bd-pick">
+        {% for r in rows %}
+            <label class="pk-bd-pick-row" x-bind:class="dept === '{{ r.d|escapejs }}' && 'pk-bd-pick-on'">
+                <input type="radio" name="dept" value="{{ r.d }}" x-model="dept">
+                <span>{{ r.d }}{% if r.manual %} <i class="pk-bd-sw pk-bd-sw-man" title="уже ручная"></i>{% endif %}</span>
+                <b>{{ r.v }}</b>
+            </label>
+        {% endfor %}
+        {% if all_depts %}
+            <label class="pk-bd-pick-row"><span>Другое подразделение</span>
+                <select class="pk-select" x-on:change="dept = $event.target.value; $refs.other.value = dept">
+                    <option value="">—</option>{% for d in all_depts %}<option value="{{ d }}">{{ d }}</option>{% endfor %}
+                </select>
+                <input type="radio" name="dept" x-ref="other" value="" x-bind:checked="dept && ![{% for r in rows %}'{{ r.d|escapejs }}',{% endfor %}].includes(dept)" style="display:none">
+            </label>
+        {% endif %}
+    </div>
+    {% if locked %}
+        <div class="pk-bd-now">Бюджет утверждён — чтобы менять, верните его в черновик.</div>
+    {% else %}
+        <div class="pk-bd-fields">
+            <label class="pk-bd-f"><span>Сумма за {{ month }}, ₽{% if expense %} (расход — без минуса){% endif %}</span>
+                <input name="amount" class="pk-input" inputmode="decimal" autofocus placeholder="пусто — вернуть расчёт"></label>
+        </div>
+        <div class="pk-bd-actions">
+            <label class="pk-bd-check"><input type="checkbox" name="all" value="1">на все 12 месяцев</label>
+            <button type="submit" class="pk-btn pk-btn-primary">Сохранить</button>
+        </div>
+    {% endif %}
+    <div id="pk-bd-cell-msg" class="pk-bd-bad"></div>
+</form>

@@ -14,7 +14,7 @@ import json
 from collections import defaultdict
 from urllib.parse import urlencode
 
-from django.contrib import admin
+from django.contrib import admin, messages
 from django.db.models import Count, Q, Sum
 from django.db.models.functions import Abs
 from django.shortcuts import render
@@ -25,11 +25,16 @@ from core.reports.http import csv_response
 from dashboard.admin.common import DashboardAdmin, kpi, money, money_cell
 from gl.models import Section
 
+from ..models_capex import DEPR_CODE
 from ..models import Department, PLLine, PLSource
 
 MONTHS = ["янв", "фев", "мар", "апр", "май", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"]
 QUARTERS = ["I кв.", "II кв.", "III кв.", "IV кв."]
-MODES = [("m", "Месяцы"), ("q", "Кварталы"), ("y", "Годы")]
+MONTHS_FULL = ["Январь", "Февраль", "Март", "Апрель", "Май", "Июнь", "Июль", "Август", "Сентябрь", "Октябрь",
+               "Ноябрь", "Декабрь"]
+MODES = [("m", "Месяцы"), ("q", "Кварталы"), ("y", "Годы"), ("d", "Подразделения")]
+UNITS = [("rub", "₽"), ("pct", "% выручки")]
+EST_FLAG = 0.10          # доля оценки в себестоимости, выше которой месяц помечается
 ALL = "all"
 OPS_LIMIT = 500
 
@@ -101,6 +106,73 @@ def _bucket_title(code: str) -> str:
     return f"{code} год"
 
 
+def _pct_cell(value, base) -> str:
+    """Доля в выручке для ячейки: расходы в скобках, как суммы."""
+    if not base or abs(base) < 1 or not round(value):
+        return ""
+    p = value / base * 100
+    txt = f"{abs(p):.1f}%".replace(".", ",")
+    return f"({txt})" if p < 0 else txt
+
+
+def _month_flags(year: int | None) -> dict:
+    """
+    Полнота данных по месяцам (по витринам): {(год, месяц): [(коротко, подробно)]}.
+    Без продаж 1С, зарплата без ведомости / без взносов, касса загружена не до конца месяца,
+    большая доля оценки в себестоимости, текущий месяц.
+    """
+    import calendar
+    from datetime import date
+
+    from dashboard.models import CashFlow
+
+    qs = PLLine.objects.all() if year is None else PLLine.objects.filter(year=year)
+    months = sorted(set(qs.order_by().values_list("year", "month").distinct()))
+    if not months:
+        return {}
+    sales = set(qs.filter(source=PLSource.SALES).order_by().values_list("year", "month").distinct())
+    pay = set(qs.filter(source=PLSource.PAYROLL, account_code="2401001").order_by()
+              .values_list("year", "month").distinct())
+    contrib = set(qs.filter(source=PLSource.PAYROLL, account_code="2401002").order_by()
+                  .values_list("year", "month").distinct())
+    cogs = defaultdict(float)
+    est = defaultdict(float)
+    for y, m, src, v in (qs.filter(account_code__startswith="2201").values_list("year", "month", "source")
+                         .annotate(s=Sum("amount")).order_by()):
+        cogs[(y, m)] += v or 0
+        if src == PLSource.EST:
+            est[(y, m)] += v or 0
+    try:
+        cash_to = CashFlow.objects.filter(bank_name="Касса").order_by("-date").values_list("date", flat=True).first()
+    except Exception:  # noqa: BLE001 — витрина ДДС ещё не собрана
+        cash_to = None
+    today = date.today()
+
+    out: dict[tuple, list] = {}
+    first_sales = min(sales) if sales else None
+    for y, m in months:
+        flags = []
+        last = date(y, m, calendar.monthrange(y, m)[1])
+        if (y, m) == (today.year, today.month):
+            flags.append(("месяц идёт", "Текущий месяц — данные неполные"))
+        if (y, m) not in sales:
+            why = "продажи 1С за месяц не загружены — выручки и себестоимости нет"
+            flags.append(("нет продаж 1С", why[0].upper() + why[1:]))
+        if (y, m) not in pay:
+            flags.append(("ЗП по оплатам", "Нет ведомости — зарплата взята по оплатам из ДДС, без подразделений"))
+        elif (y, m) not in contrib:
+            flags.append(("без взносов", "Есть только Т-51 — нет «Анализа взносов»: взносы и подразделения не видны"))
+        if cash_to and date(y, m, 1) <= cash_to < last:
+            flags.append((f"касса по {cash_to:%d.%m}", f"Карточка кассы загружена по {cash_to:%d.%m.%Y}"))
+        if cogs.get((y, m)) and est.get((y, m)) and est[(y, m)] / cogs[(y, m)] > EST_FLAG:
+            share = est[(y, m)] / cogs[(y, m)] * 100
+            flags.append((f"оценка с/с {share:.0f}%",
+                          f"Себестоимость на {share:.0f}% оценена по доле группы — нет прихода товара"))
+        if flags:
+            out[(y, m)] = flags
+    return out
+
+
 def _pct(value, base) -> str:
     if not base or abs(base) < 1:
         return ""
@@ -159,6 +231,10 @@ class PLReportAdmin(DashboardAdmin):
         dept = request.GET.get("dept", "")
         city = request.GET.get("city", "")
         alloc = request.GET.get("alloc") != "0"
+        unit = "pct" if request.GET.get("unit") == "pct" else "rub"
+        mode = request.GET.get("mode")
+        if mode == "d":
+            dept = ""                       # подразделения — в колонках
         base = _scope(PLLine.objects.all(), dept, city, alloc)
         scope_q = {k: v for k, v in (("dept", dept), ("city", city)) if v}
         if not alloc:
@@ -174,11 +250,54 @@ class PLReportAdmin(DashboardAdmin):
             except ValueError:
                 year = years[-1] if years else 0
         y_param = ALL if year is None else year
-        mode = request.GET.get("mode")
         if mode not in dict(MODES):
             mode = "y" if year is None else "m"
 
-        report = self._report(base, year, mode, scope_q)
+        # подразделения за один месяц / квартал года
+        part = request.GET.get("p", "")
+        part_options = []
+        if mode == "d" and year is not None:
+            months = sorted(set(PLLine.objects.filter(year=year).order_by().values_list("month", flat=True)))
+            quarters = sorted({(m - 1) // 3 + 1 for m in months})
+            part_options = ([(f"{year}-q{qn}", f"{QUARTERS[qn - 1]} {year}") for qn in quarters]
+                            + [(f"{year}-{m:02}", f"{MONTHS_FULL[m - 1]} {year}") for m in months])
+            if part in dict(part_options):
+                scope_q["p"] = part
+            else:
+                part = ""
+        else:
+            part = ""
+
+        if request.GET.get("export") == "alloc":
+            from core.reports.http import xlsx_response
+
+            from ..services.alloc_xlsx import alloc_book
+
+            if part:
+                f = _bucket_filter(part)
+                lo, hi = f.get("month__gte", f.get("month")), f.get("month__lte", f.get("month"))
+                months = [(year, m) for m in range(lo, hi + 1)]
+                title = _bucket_title(part) if "-q" in part else f"{MONTHS_FULL[lo - 1]} {year}"
+            elif year is not None:
+                months, title = [(year, m) for m in range(1, 13)], f"{year} год"
+            else:
+                months, title = None, "весь период"
+            return xlsx_response(alloc_book(title, months), f"Распределение общих расходов {title}")
+
+        pf = request.GET.get("pf", "")
+        if pf not in ("plan", "dev") or unit == "pct" or year is None:
+            pf = ""
+        if request.GET.get("export") == "variance" and year is not None:
+            from core.reports.http import xlsx_response
+
+            from ..services.budget_pf import variance_book
+
+            book = variance_book(year, dict(scope_q), part)
+            if book is None:
+                messages.warning(request, f"Нет бюджета на {year} год")
+            else:
+                return xlsx_response(book, f"План-факт {year}")
+        report = self._report(base, year, mode, scope_q, unit, pf)
         if request.GET.get("export") == "csv" and not report.get("empty"):
             head = ["Код", "Статья"] + [c["label"] for c in report["columns"]] + ["Итого"]
             body = [[r["code"], r["label"], *r["raw"]] for r in report["table"]]
@@ -196,19 +315,25 @@ class PLReportAdmin(DashboardAdmin):
         depts.sort(key=lambda d: order.get(d, (500, d)))
 
         q = dict(scope_q)
+        if unit == "pct":
+            q["unit"] = "pct"
+        q_pf = {**q, "pf": pf} if pf else q
         ctx = {
             **self.admin_site.each_context(request),
             "title": "Отчёт о прибылях и убытках",
             "opts": self.model._meta,
             "years": years, "year": year, "all_years": year is None, "y_param": y_param,
-            "mode": mode, "modes": MODES,
+            "mode": mode, "modes": MODES, "unit": unit, "units": UNITS,
+            "query_nounit": urlencode({**scope_q, "y": y_param, "mode": mode}),
+            "pf": pf, "query_nopf": urlencode({**q, "y": y_param, "mode": mode}),
             "departments": depts, "dept": dept, "alloc": alloc,
-            "query_noalloc": urlencode({k: v for k, v in {**scope_q, "y": y_param, "mode": mode}.items()
+            "part": part, "part_options": part_options,
+            "query_noalloc": urlencode({k: v for k, v in {**q_pf, "y": y_param, "mode": mode}.items()
                                         if k != "alloc"}),
             "cities": _cities(), "city": city,
-            "query": urlencode({**q, "mode": mode}),
-            "query_y": urlencode({**q, "y": y_param}),
-            "query_full": urlencode({**q, "y": y_param, "mode": mode}),
+            "query": urlencode({**q_pf, "mode": mode}),
+            "query_y": urlencode({**q_pf, "y": y_param}),
+            "query_full": urlencode({**q_pf, "y": y_param, "mode": mode}),
             "links": [
                 ("Себестоимость: оценки", reverse("admin:pl_saleline_changelist") + "?est=1"),
                 ("Привязка статей ДДС", reverse("admin:pl_cfplmap_changelist")),
@@ -248,20 +373,98 @@ class PLReportAdmin(DashboardAdmin):
 
     # ------------------------------------------------------------------
 
-    def _report(self, base, year, mode, scope_q) -> dict:
+    @staticmethod
+    def _store_metrics(table, data, index, n, mode, scope_q, revenue, by_group, gross, cols) -> None:
+        """Показатели магазинов внизу таблицы: аренда и ФОТ к выручке, выручка и валовая прибыль на м² в месяц."""
+        areas = {d.name: float(d.area) for d in Department.objects.filter(area__gt=0)}
+        from ..services.seed import COMMON, COMPANY
+
+        service = set(Department.objects.filter(alloc_out=True).values_list("name", flat=True))
+        hide = {COMPANY, COMMON, *service}
+        if mode == "d":
+            col_area = [areas.get(c["code"]) for c in cols]
+        else:
+            one = scope_q.get("dept")
+            col_area = [areas.get(one)] * n if one else [None] * n
+        # месяцы с выручкой в каждой колонке — делитель «в месяц»
+        rev_month: dict[tuple, float] = defaultdict(float)
+        for r in data:
+            if r["section"] == Section.REVENUE:
+                col = (r["department"],) if mode == "d" else _bucket(mode, r["year"], r["month"])
+                if col in index:
+                    rev_month[(index[col], r["year"], r["month"])] += r["s"] or 0
+        months = [0] * n
+        for (i, _, _), v in rev_month.items():
+            if v > 0:
+                months[i] += 1
+
+        def share(group, i=None):
+            vals = by_group.get(group, [0.0] * n)
+            if i is not None and mode == "d" and cols[i]["code"] in hide:
+                return ""
+            if i is None:
+                v, r = sum(vals), sum(revenue)
+            else:
+                v, r = vals[i], revenue[i]
+            return f"{abs(v) / r * 100:.1f}%".replace(".", ",") if r > 0 and round(v) else ""
+
+        def per_m2(values, i):
+            a, m = col_area[i], months[i]
+            return values[i] / a / m if a and m and round(values[i]) else None
+
+        def row(label, cells, total, raw=None):
+            table.append({"kind": "pctrow", "label": label, "code": "", "id": "", "children": False, "show": "true",
+                          "cells": [{"v": c, "neg": False, "url": ""} for c in cells],
+                          "total": {"v": total, "neg": False, "url": ""},
+                          "raw": raw if raw is not None else [*cells, total]})
+
+        table.append({"kind": "net", "label": "Показатели подразделений", "code": "", "id": "", "children": False,
+                      "show": "true", "cells": [{"v": "", "neg": False, "url": ""}] * n,
+                      "total": {"v": "", "neg": False, "url": ""}, "raw": [""] * (n + 1)})
+        row("Аренда к выручке", [share("2301000", i) for i in range(n)], share("2301000"))
+        row("ФОТ и взносы к выручке", [share("2401000", i) for i in range(n)], share("2401000"))
+        if not any(col_area):
+            return
+        fmt = lambda v: money(v) if v is not None else ""
+        row("Торговая площадь, м²", [f"{a:,.0f}".replace(",", " ") if a else "" for a in col_area], "")
+        row("Месяцев с выручкой", [str(m) if m and col_area[i] else "" for i, m in enumerate(months)], "")
+        with_area = [i for i in range(n) if col_area[i] and months[i]]
+        weight = sum(col_area[i] * months[i] for i in with_area)
+        tot_rev = sum(revenue[i] for i in with_area) / weight if weight and mode == "d" else None
+        tot_gross = sum(gross[i] for i in with_area) / weight if weight and mode == "d" else None
+        row("Выручка на м² в месяц, ₽", [fmt(per_m2(revenue, i)) for i in range(n)], fmt(tot_rev))
+        row("Валовая прибыль на м² в месяц, ₽", [fmt(per_m2(gross, i)) for i in range(n)], fmt(tot_gross))
+
+    def _report(self, base, year, mode, scope_q, unit: str = "rub", pf: str = "") -> dict:
         dept = " · ".join(v for k, v in scope_q.items() if k in ("dept", "city"))
         if scope_q.get("alloc") == "0":
             dept = (dept + " · " if dept else "") + "до распределения общих расходов"
         qs = base if year is None else base.filter(year=year)
-        data = list(
-            qs.values("year", "month", "section", "group_code", "group_name", "account_code", "account_name")
-            .annotate(s=Sum("amount")).order_by()
-        )
+        part = scope_q.get("p", "")
+        if part:
+            qs = qs.filter(**_bucket_filter(part))
+        fields = ["year", "month", "section", "group_code", "group_name", "account_code", "account_name"]
+        if mode == "d":
+            fields.append("department")
+        data = list(qs.values(*fields).annotate(s=Sum("amount")).order_by())
         period_name = "весь период" if year is None else f"{year} год"
+        if part:
+            period_name = _bucket_title(part)
         if not data:
             return {"empty": True, "period_name": period_name}
 
-        buckets = sorted({_bucket(mode, r["year"], r["month"]) for r in data})
+        def key(r):
+            return (r["department"],) if mode == "d" else _bucket(mode, r["year"], r["month"])
+
+        if mode == "d":
+            from ..services.seed import COMMON, COMPANY
+
+            order = {d.name: (d.sort, d.name) for d in Department.objects.all()}
+            tail = {COMPANY: (9000, ""), COMMON: (9001, "")}
+            buckets = sorted({key(r) for r in data},
+                             key=lambda b: tail.get(b[0]) or order.get(b[0], (5000, b[0])))
+        else:
+            buckets = sorted({key(r) for r in data})
         if mode == "m" and year is not None:
             buckets = [(year, m) for m in range(1, 13) if (year, m) <= max(buckets)]
         index = {b: i for i, b in enumerate(buckets)}
@@ -277,7 +480,7 @@ class PLReportAdmin(DashboardAdmin):
         groups: dict[int, dict] = defaultdict(dict)       # section → {group_code: name}
         subs: dict[str, dict] = defaultdict(dict)         # group_code → {account_code: name}
         for r in data:
-            i = index[_bucket(mode, r["year"], r["month"])]
+            i = index[key(r)]
             v = r["s"] or 0.0
             by_section[r["section"]][i] += v
             by_group[r["group_code"]][i] += v
@@ -286,32 +489,98 @@ class PLReportAdmin(DashboardAdmin):
                 by_acc[r["account_code"]][i] += v
                 subs[r["group_code"]][r["account_code"]] = r["account_name"]
 
+        # амортизация — по объектам реестра капвложений
+        by_asset: dict[str, list] = defaultdict(vec)
+        dfields = ["year", "month", "ref"] + (["department"] if mode == "d" else [])
+        for r in qs.filter(source=PLSource.DEPR).values(*dfields).annotate(s=Sum("amount")).order_by():
+            k = key(r)
+            if k in index:
+                by_asset[r["ref"] or "—"][index[k]] += r["s"] or 0.0
+
         # строки прямо на счёте-группе, у которой есть подсчета, — отдельной строкой «прочее»
         direct: dict[str, list] = defaultdict(vec)
         for r in data:
             if r["account_code"] == r["group_code"]:
-                direct[r["group_code"]][index[_bucket(mode, r["year"], r["month"])]] += r["s"] or 0.0
+                direct[r["group_code"]][index[key(r)]] += r["s"] or 0.0
         for gcode, values in direct.items():
             if subs.get(gcode) and any(round(v) for v in values):
                 by_acc[gcode] = values
                 gname = next(n for g in groups.values() for c, n in g.items() if c == gcode)
                 subs[gcode][gcode] = f"{gname} — прочее (без подсчёта)"
 
-        cols = [{"label": _label(mode, b, with_year), "code": _code(mode, b)} for b in buckets]
+        # бюджет того же разреза — за месяцы с фактом продаж
+        from ..services.budget_pf import plan_data
+
+        plan = plan_data(year, scope_q, part, {r["month"] for r in data}) if year is not None else None
+        p_sec: dict[int, list] = defaultdict(vec)
+        p_grp: dict[str, list] = defaultdict(vec)
+        p_acc: dict[str, list] = defaultdict(vec)
+        if plan:
+            for r in plan["rows"]:
+                k = (r["department"],) if mode == "d" else _bucket(mode, year, r["month"])
+                if k not in index:
+                    continue
+                i, v = index[k], r["s"] or 0.0
+                p_sec[r["section"]][i] += v
+                p_grp[r["group_code"]][i] += v
+                if r["account_code"] != r["group_code"]:
+                    p_acc[r["account_code"]][i] += v
+            for gcode in list(p_grp):
+                if subs.get(gcode) and gcode in by_acc:      # строка «прочее» на группе
+                    p_acc[gcode] = [p_grp[gcode][i] - sum(p_acc[a][i] for a in subs[gcode] if a != gcode)
+                                    for i in range(n)]
+        dev_pct = float(plan["version"].dev_pct) if plan else 5.0
+        dev_abs = float(plan["version"].dev_abs) if plan else 30000.0
+        show_pf = bool(pf and plan)
+
+        def pf_cell(fact, pl):
+            """→ (строка под фактом, класс ячейки, подсказка)"""
+            if not round(pl) and not round(fact):
+                return "", "", ""
+            d = fact - pl
+            rel = d / abs(pl) * 100 if round(pl) else None
+            tip = f"План {money(pl)} · отклонение {money(d, True)}" + (f" ({rel:+.1f}%)".replace(".", ",")
+                                                                    if rel is not None else "")
+            hot = abs(d) >= dev_abs and (rel is None or abs(rel) >= dev_pct)
+            css = ("pk-pf-hot" if d < 0 else "pk-pf-good") if hot else ""
+            if pf == "plan":
+                line = f"план {money(pl)}" if round(pl) else "без плана"
+            else:
+                line = (money(d, True) + (f" · {rel:+.0f}%" if rel is not None else "")) if round(d) else "0"
+            return line, css, tip
+
+        flags = _month_flags(year) if mode == "m" else {}
+        if mode == "d":
+            colors = _colors()
+            cols = [{"label": b[0], "code": b[0], "color": colors.get(b[0], "")} for b in buckets]
+        else:
+            cols = [{"label": _label(mode, b, with_year), "code": _code(mode, b),
+                     "flags": [{"short": f[0], "full": f[1]} for f in flags.get(b, [])],
+                     "flag_title": "\n".join(f[1] for f in flags.get(b, []))} for b in buckets]
         y_param = ALL if year is None else year
+        revenue = [0.0] * n
         ops = reverse("admin:pl_plline_ops")
         table = []
 
-        def cells(values, drill=None):
+        def cells(values, drill=None, pv=None):
             out = []
-            for c, v in zip(cols, values):
+            for i, (c, v) in enumerate(zip(cols, values)):
                 url = ""
                 if drill is not None and round(v):
-                    url = ops + "?" + urlencode({**drill, "b": c["code"], **scope_q})
-                out.append({"v": money(v) if round(v) else "", "neg": round(v) < 0, "url": url})
+                    if mode == "d":
+                        where = {"b": part, "dept": c["code"]} if part else {"y": y_param, "dept": c["code"]}
+                    else:
+                        where = {"b": c["code"]}
+                    url = ops + "?" + urlencode({**drill, **scope_q, **where})
+                txt = _pct_cell(v, revenue[i]) if unit == "pct" else (money(v) if round(v) else "")
+                cell = {"v": txt, "neg": round(v) < 0, "url": url}
+                if show_pf and pv is not None:
+                    cell["pf"], cell["pf_css"], cell["pf_tip"] = pf_cell(v, pv[i])
+                    cell["pf_bad"] = "pk-pf-bad" if v - pv[i] < 0 else ""
+                out.append(cell)
             return out
 
-        def add(kind, label, values, *, code="", rid="", parent="", drill=None, children=False, pct=None):
+        def add(kind, label, values, *, code="", rid="", parent="", drill=None, children=False, pct=None, pv=None):
             total = sum(values)
             turl = ""
             if drill is not None and round(total):
@@ -319,19 +588,25 @@ class PLReportAdmin(DashboardAdmin):
             row = {
                 "kind": kind, "label": label, "code": code, "id": rid, "children": children,
                 "show": f"open['{parent}']" if parent else "true",
-                "cells": pct if pct is not None else cells(values, drill),
-                "total": {"v": money(total) if round(total) else "", "neg": round(total) < 0, "url": turl},
+                "cells": pct if pct is not None else cells(values, drill, pv),
+                "total": {"v": (_pct_cell(total, sum(revenue)) if unit == "pct"
+                                else (money(total) if round(total) else "")),
+                          "neg": round(total) < 0, "url": turl},
                 "raw": [round(v, 2) for v in values] + [round(total, 2)],
             }
+            if show_pf and pv is not None and pct is None:
+                tp = sum(pv)
+                row["total"]["pf"], row["total"]["pf_css"], row["total"]["pf_tip"] = pf_cell(total, tp)
+                row["total"]["pf_bad"] = "pk-pf-bad" if total - tp < 0 else ""
             table.append(row)
             return row
 
-        revenue = by_section.get(Section.REVENUE, vec())
+        revenue[:] = by_section.get(Section.REVENUE, vec())
         open_state = {}
         for key, title in SECTIONS:
             if key in TOTALS:
                 values = [sum(by_section.get(s, vec())[i] for s in TOTALS[key]) for i in range(n)]
-                add("net", title, values)
+                add("net", title, values, pv=[sum(p_sec.get(s, vec())[i] for s in TOTALS[key]) for i in range(n)])
                 if key in MARGINS:
                     pct = [{"v": _pct(v, r), "neg": v < 0, "url": ""} for v, r in zip(values, revenue)]
                     row = add("pctrow", MARGINS[key], values, pct=pct)
@@ -343,24 +618,91 @@ class PLReportAdmin(DashboardAdmin):
             sid = f"s{key}"
             open_state[sid] = True
             add("activity", title, by_section[key], code=str(int(key)), rid=sid, children=True,
-                drill={"sec": int(key)})
+                drill={"sec": int(key)}, pv=p_sec.get(key, vec()))
             for gcode, gname in sorted(groups[key].items()):
                 gid = f"g{gcode}"
-                has = bool(subs.get(gcode))
+                assets = by_asset if gcode == DEPR_CODE else {}
+                has = bool(subs.get(gcode)) or bool(assets)
                 open_state[gid] = gcode.startswith("2201")
                 add("article", gname, by_group[gcode], code=gcode[:4], rid=gid, parent=sid, children=has,
-                    drill={"grp": gcode})
+                    drill={"grp": gcode}, pv=p_grp.get(gcode, vec()))
                 for acode, aname in sorted(subs.get(gcode, {}).items()):
                     add("sub", aname, by_acc[acode], code=f"{acode[:4]}.{int(acode[4:])}", parent=gid,
-                        drill={"acc": acode})
+                        drill={"acc": acode}, pv=p_acc.get(acode, vec()))
+                for aname, values in sorted(assets.items(), key=lambda x: sum(x[1])):
+                    add("sub", aname, values, parent=gid)
+
+        self._store_metrics(table, data, index, n, mode, scope_q, revenue, by_group,
+                            [sum(by_section.get(x, vec())[i] for x in TOTALS["GROSS"]) for i in range(n)], cols)
 
         est = qs.filter(is_estimate=True).aggregate(s=Sum("amount"))["s"] or 0
+        rev = sum(revenue)
+        now = {k: sum(sum(by_section.get(s, vec())) for s in TOTALS[k]) for k in ("GROSS", "EBITDA", "NET")}
+
+        # сравнение с прошлым годом — только за месяцы, где продажи 1С есть в обоих годах
+        prev, py, cmp_note, now_c, rev_c = None, None, "", now, rev
+        if year is not None:
+            py = year - 1
+            with_sales = lambda y: set(PLLine.objects.filter(year=y, source=PLSource.SALES).order_by()
+                                       .values_list("month", flat=True).distinct())
+            common = sorted(with_sales(year) & with_sales(py) & {r["month"] for r in data})
+            if common:
+                def by_sec(y):
+                    return dict(base.filter(year=y, month__in=common).values_list("section")
+                                .annotate(s=Sum("amount")).order_by())
+                cur_s, prev_s = by_sec(year), by_sec(py)
+                if prev_s.get(Section.REVENUE) and cur_s.get(Section.REVENUE):
+                    tot = lambda d, k: sum(d.get(x, 0) for x in TOTALS[k])
+                    prev = {"REV": prev_s[Section.REVENUE], **{k: tot(prev_s, k) for k in now}}
+                    rev_c = cur_s[Section.REVENUE]
+                    now_c = {k: tot(cur_s, k) for k in now}
+                    full = set(common) == {r["month"] for r in data}
+                    cmp_note = f"к {py}" + ("" if full else f" за {len(common)} мес.")
+
+        def num(x, digits=1):
+            return f"{abs(x):.{digits}f}".replace(".", ",")
+
+        def sign(x):
+            return "+" if x >= 0 else "−"
+
+        def sub(k):
+            if not rev:
+                return ""
+            m = now[k] / rev * 100
+            txt = f"{sign(m) if m < 0 else ''}{num(m)}% выручки"
+            if prev:
+                d = now_c[k] / rev_c * 100 - prev[k] / prev["REV"] * 100
+                txt += f" · {sign(d)}{num(d)} п.п. {cmp_note}"
+            return txt
+
+        rev_sub = ""
+        if prev:
+            g = (rev_c / prev["REV"] - 1) * 100
+            rev_sub = f"{sign(g)}{num(g)}% {cmp_note}"
+        cogs = sum(by_group.get(c, [0])[i] for c in by_group if c.startswith("2201") for i in range(n))
+        est_sub = f"{est / cogs * 100:.0f}% себестоимости" if cogs else ""
+        if plan:
+            p_rev = sum(p_sec.get(Section.REVENUE, vec()))
+            p_now = {k: sum(sum(p_sec.get(x, vec())) for x in TOTALS[k]) for k in ("GROSS", "EBITDA", "NET")}
+
+            def vs_plan(f, p):
+                if not round(p):
+                    return ""
+                return f"план {money(p)} · {'+' if f - p >= 0 else '−'}{num((f - p) / abs(p) * 100)}%"
+            rev_sub = " · ".join(x for x in (rev_sub, vs_plan(rev, p_rev)) if x)
+            plan_subs = {k: vs_plan(now[k], p_now[k]) for k in p_now}
+        else:
+            plan_subs = {}
+
+        def sub2(k):
+            return " · ".join(x for x in (sub(k), plan_subs.get(k, "")) if x)
+
         kpi_values = [
-            ("Выручка без НДС", sum(revenue), "plain"),
-            ("Валовая прибыль", sum(sum(by_section.get(s, vec())) for s in TOTALS["GROSS"]), None),
-            ("EBITDA", sum(sum(by_section.get(s, vec())) for s in TOTALS["EBITDA"]), None),
-            ("Чистая прибыль", sum(sum(by_section.get(s, vec())) for s in TOTALS["NET"]), None),
-            ("в т.ч. оценка себестоимости", est, "plain"),
+            ("Выручка без НДС", rev, "plain", rev_sub),
+            ("Валовая прибыль", now["GROSS"], None, sub2("GROSS")),
+            ("EBITDA", now["EBITDA"], None, sub2("EBITDA")),
+            ("Чистая прибыль", now["NET"], None, sub2("NET")),
+            ("в т.ч. оценка себестоимости", est, "plain", est_sub),
         ]
         unalloc_note = ""
         return {
@@ -369,9 +711,14 @@ class PLReportAdmin(DashboardAdmin):
             "columns": cols,
             "table": table,
             "open_state": json.dumps(open_state),
-            "kpis": [kpi(label, v, tone=tone) for label, v, tone in kpi_values],
+            "kpis": [kpi(label, v, sub=note, tone=tone) for label, v, tone, note in kpi_values],
+            "has_flags": bool(flags),
             "kpi_values": kpi_values,
             "note": unalloc_note,
+            "plan": plan and {"name": str(plan["version"]), "months": plan["months_text"],
+                              "url": reverse("admin:pl_budget_edit", args=[plan["version"].pk]),
+                              "dev": f"{num(dev_pct, 0)}% и {money(dev_abs)} ₽"},
+            "show_pf": show_pf,
         }
 
     # ------------------------------------------------------------------

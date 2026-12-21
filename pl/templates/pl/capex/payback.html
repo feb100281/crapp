@@ -1,0 +1,71 @@
+{% extends "admin/base_site.html" %}
+{% block content %}
+<div class="pk-cf-page pk-pl-strict pk-bd">
+    <div class="pk-dash">
+        <div class="pk-hero">
+            <div class="pk-hero-kicker">Капвложения</div>
+            <div class="pk-hero-title">Окупаемость магазинов</div>
+            <div class="pk-hero-sub">Сколько вложили в магазин (ремонт, мебель, вывески — из реестра капвложений) и сколько он уже вернул своей прибылью. Прибыль — EBITDA магазина: выручка минус все его расходы, без амортизации{% if alloc %}, с долей общих расходов компании{% else %}, только собственные расходы магазина{% endif %}.</div>
+        </div>
+        <div class="pk-export-bar">
+            <div class="pk-pl-field"><span class="pk-pl-field-label">Общие расходы компании</span>
+                <div class="pk-seg">
+                    <a href="?alloc=1" class="pk-seg-item{% if alloc %} pk-seg-active{% endif %}">Учитывать долю</a>
+                    <a href="?alloc=0" class="pk-seg-item{% if not alloc %} pk-seg-active{% endif %}">Без них — вклад магазина</a>
+                </div>
+            </div>
+            <span class="pk-bd-spacer"></span>
+            <a href="{{ registry_url }}" class="pk-btn"><span class="material-symbols-outlined">inventory_2</span>Реестр</a>
+            <a href="{{ inbox_url }}" class="pk-btn"><span class="material-symbols-outlined">inbox</span>Разбор платежей</a>
+        </div>
+    </div>
+    <div class="pk-cx-pay">
+        {% for r in rows %}
+            <div class="pk-card pk-cx-store">
+                <div class="pk-cx-store-head">
+                    <a href="{{ r.url }}" class="pk-cx-store-name">{{ r.dept }}<span class="material-symbols-outlined">chevron_right</span></a>
+                    <span class="pk-cx-badge pk-cx-badge-{{ r.tone }}">{{ r.badge }}</span>
+                </div>
+                <div class="pk-cx-say">{{ r.say }}</div>
+                <div class="pk-cx-facts">
+                    <div><em>Вложено в магазин</em><b>{{ r.invested_v }} ₽</b></div>
+                    <div><em>Прибыль с открытия</em><b class="{% if r.earned < 0 %}pk-bd-bad{% endif %}">{{ r.earned_v }} ₽</b><small>с {{ r.start_v }}, {{ r.months_open }} мес.</small></div>
+                    <div><em>Прибыль в месяц</em><b class="{% if r.avg < 0 %}pk-bd-bad{% endif %}">{{ r.avg_v }} ₽</b><small>в среднем за последние 6 мес.</small></div>
+                    <div><em>Окупится</em><b>{{ r.when }}</b></div>
+                </div>
+                {% if r.path %}
+                    <svg viewBox="0 0 100 40" preserveAspectRatio="none" class="pk-cx-chart">
+                        <line x1="0" x2="100" y1="{{ r.inv_y }}" y2="{{ r.inv_y }}" class="pk-cx-inv"/>
+                        <line x1="0" x2="100" y1="{{ r.zero_y }}" y2="{{ r.zero_y }}" class="pk-cx-zero"/>
+                        <polyline points="{{ r.path }}" class="pk-cx-line"/>
+                    </svg>
+                    <div class="pk-cx-legend"><span><i class="pk-cx-k-line"></i>прибыль нарастающим итогом с открытия</span><span><i class="pk-cx-k-inv"></i>сумма вложений — когда синяя линия её пересечёт, магазин окупится</span></div>
+                {% endif %}
+                <a href="{{ r.url }}" class="pk-btn pk-cx-more">Помесячно, капвложения, Excel</a>
+            </div>
+        {% empty %}
+            <div class="pk-card"><div class="pk-dd-empty">Пока нет объектов с подразделением. Соберите платежи в объекты в «<a href="{{ inbox_url }}" class="pk-cf-link">Разборе платежей</a>».</div></div>
+        {% endfor %}
+    </div>
+    {% if services %}
+        <div class="pk-bd-knobs-title" style="margin:22px 0 10px">Обслуживающие подразделения<span>их вложения не окупаются сами — амортизация распределяется на магазины вместе с остальными расходами подразделения</span></div>
+        <div class="pk-cx-pay">
+            {% for c in services %}
+                <div class="pk-card pk-cx-store">
+                    <div class="pk-cx-store-head">
+                        <a href="{{ c.url }}" class="pk-cx-store-name">{{ c.dept }}<span class="material-symbols-outlined">chevron_right</span></a>
+                        <span class="pk-cx-badge pk-cx-badge-go">распределяется на магазины</span>
+                    </div>
+                    <div class="pk-cx-say">Вложения {{ c.invested_v }} ₽ ({{ c.n }} объект{{ c.n|pluralize:"ов" }}). Амортизация {{ c.monthly_v }} ₽ в месяц ложится на {{ c.dept }} и в P&amp;L «После распределения» делится между магазинами{% if c.base %} — {{ c.base|lower }}{% endif %}.</div>
+                    <div class="pk-cx-facts">
+                        <div><em>Вложено</em><b>{{ c.invested_v }} ₽</b></div>
+                        <div><em>Амортизация в месяц</em><b>{{ c.monthly_v }} ₽</b></div>
+                        <div><em>Остаток к списанию</em><b>{{ c.left_v }} ₽</b></div>
+                    </div>
+                    <a href="{{ c.url }}" class="pk-btn pk-cx-more">Помесячно, капвложения, Excel</a>
+                </div>
+            {% endfor %}
+        </div>
+    {% endif %}
+</div>
+{% endblock %}

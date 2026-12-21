@@ -85,8 +85,22 @@ class Department(models.Model):
         help_text="Платёж, в назначении которого есть название или другое написание, относится сюда",
     )
     is_store = models.BooleanField(default=False, verbose_name="Магазин")
+    area = models.DecimalField(max_digits=9, decimal_places=1, null=True, blank=True,
+                               verbose_name="Торговая площадь, м²",
+                               help_text="Для показателей «выручка на м²» и «валовая прибыль на м²»")
+    alloc_out = models.BooleanField(
+        default=False, verbose_name="Распределять по магазинам",
+        help_text="Обслуживающее подразделение (склад и т.п.): его результат разносится по продающим "
+                  "подразделениям, само оно доли общих расходов не получает",
+    )
+    alloc_base = models.CharField(
+        max_length=10, default="COGS", verbose_name="База распределения",
+        choices=[("REVENUE", "Пропорционально выручке"), ("COGS", "Пропорционально себестоимости продаж")],
+    )
     sort = models.PositiveSmallIntegerField(default=100, verbose_name="Порядок")
     is_active = models.BooleanField(default=True, verbose_name="Активно")
+    lease_end = models.DateField(null=True, blank=True, verbose_name="Аренда до",
+                                 help_text="Окончание договора аренды: до этой даты амортизируется ремонт помещения")
 
     class Meta:
         verbose_name = "Подразделение"
@@ -118,6 +132,7 @@ class CostMethod(models.TextChoices):
 class AllocBase(models.TextChoices):
     REVENUE = "REVENUE", "Пропорционально выручке"
     COGS = "COGS", "Пропорционально себестоимости продаж"
+    ACCOUNT = "ACCOUNT", "Пропорционально выручке по счёту (только у кого она есть)"
     NONE = "NONE", "Не распределять"
 
 
@@ -133,6 +148,11 @@ class PLSettings(models.Model):
         max_length=10, choices=AllocBase.choices, default=AllocBase.REVENUE,
         verbose_name="Общие расходы: распределять по подразделениям",
         help_text="База по месяцу. Для отдельных счетов — «Распределение общих расходов»",
+    )
+    unalloc_to_common = models.BooleanField(
+        default=True, verbose_name="«Не распределено» распределять как общие расходы",
+        help_text="В режиме «До распределения» строка «Не распределено» остаётся видна — как список, "
+                  "что привязать к магазину; в режиме «После» она делится по тем же правилам, что «Общие расходы»",
     )
 
     class Meta:
@@ -471,7 +491,9 @@ class PayrollLine(models.Model):
     file = models.ForeignKey(ImportedFile, on_delete=models.CASCADE, related_name="payroll", verbose_name="Файл")
     period = models.DateField(db_index=True, verbose_name="Месяц", help_text="1-е число месяца")
     employee = models.ForeignKey(Employee, on_delete=models.PROTECT, related_name="payroll", verbose_name="Сотрудник")
-    kind = models.CharField(max_length=10, choices=FileKind.choices, verbose_name="Вид")
+    kind = models.CharField(max_length=10, choices=[(FileKind.PAYROLL, "Зарплата"), (FileKind.CONTRIB, "Взносы"),
+                                                    ("GPH", "Договоры ГПХ"), ("GPH_FEE", "Взносы с ГПХ")],
+                            verbose_name="Вид")
     amount = models.FloatField(default=0, verbose_name="Сумма")
     dept_1c = models.CharField(max_length=200, blank=True, default="", verbose_name="Подразделение (1С)")
 
@@ -499,6 +521,7 @@ class PLSource(models.TextChoices):
     FX = "FX", "Курсовые"
     ACCR = "ACCR", "Начисление"
     ALLOC = "ALLOC", "Распределение"
+    DEPR = "DEPR", "Амортизация"
 
 
 class PLLine(models.Model):
@@ -540,6 +563,10 @@ class AllocRule(models.Model):
     account = models.OneToOneField(GLAccount, on_delete=models.CASCADE, related_name="+",
                                    verbose_name="Счёт P&L или группа")
     base = models.CharField(max_length=10, choices=AllocBase.choices, verbose_name="Как распределять")
+    base_account = models.ForeignKey(GLAccount, on_delete=models.SET_NULL, null=True, blank=True, related_name="+",
+                                     verbose_name="Счёт выручки-основы",
+                                     help_text="Для «по выручке по счёту»: например 2103 «Выручка от услуг» — "
+                                               "расход получат только подразделения с этой выручкой")
     note = models.CharField(max_length=300, blank=True, default="", verbose_name="Комментарий")
 
     class Meta:
@@ -589,3 +616,11 @@ class Accrual(models.Model):
     def monthly(self) -> float:
         n = len(self.months())
         return float(self.amount) / n if n else 0.0
+
+
+from .models_budget import (  # noqa: E402,F401 — бюджет и календарь маркетинга
+    BudgetCell, BudgetEdit, BudgetLine, BudgetMethod, BudgetStatus, BudgetValue, BudgetVersion, CampaignChannel,
+    CampaignStatus, CashBudgetCell, CashBudgetLine, CashTerm, MarketingCampaign,
+)
+from .models_notify import AlertSent, NotifyRecipient, NotifySend  # noqa: E402,F401
+from .models_capex import Asset, AssetCategory, AssetPayment, LifeMode  # noqa: E402,F401

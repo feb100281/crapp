@@ -1,0 +1,66 @@
+{% extends "admin/base_site.html" %}
+{% block content %}
+<div class="pk-cf-page pk-pl-strict pk-bd pk-cx-print">
+    <div class="pk-dash">
+        <div class="pk-hero">
+            <div class="pk-hero-kicker">Капвложения</div>
+            <div class="pk-hero-title">Ведомость амортизации</div>
+            <div class="pk-hero-sub">{{ title_text }} · ₽ без НДС. По каждому объекту: сколько стоил, сколько уже списано в P&amp;L до начала периода, сколько списано за период и какой остаток ещё будет списываться.</div>
+        </div>
+        <div class="pk-kpi-grid pk-no-print-hide">
+            <div class="pk-kpi-card"><div class="pk-kpi-label">Стоимость объектов</div><div class="pk-kpi-value">{{ total_v.cost|default:"0" }}</div></div>
+            <div class="pk-kpi-card"><div class="pk-kpi-label">Амортизация за период</div><div class="pk-kpi-value">{{ total_v.period|default:"0" }}</div><div class="pk-kpi-sub">столько попало в P&amp;L</div></div>
+            <div class="pk-kpi-card"><div class="pk-kpi-label">Накоплено на конец</div><div class="pk-kpi-value">{{ total_v.acc|default:"0" }}</div></div>
+            <div class="pk-kpi-card"><div class="pk-kpi-label">Остаток на конец</div><div class="pk-kpi-value">{{ total_v.left|default:"0" }}</div><div class="pk-kpi-sub">будет списан в следующие месяцы</div></div>
+        </div>
+    </div>
+    <div class="pk-card pk-cf-card">
+        <form method="get" class="pk-pl-panel pk-no-print">
+            <label class="pk-pl-field"><span class="pk-pl-field-label">С месяца</span><input type="month" name="from" value="{{ d1 }}" class="pk-input"></label>
+            <label class="pk-pl-field"><span class="pk-pl-field-label">По месяц</span><input type="month" name="to" value="{{ d2 }}" class="pk-input"></label>
+            <label class="pk-pl-field"><span class="pk-pl-field-label">Подразделение</span>
+                <select name="dept" class="pk-select"><option value="">Все</option>{% for d in depts %}<option{% if d == dept %} selected{% endif %}>{{ d }}</option>{% endfor %}<option value="Общие расходы"{% if dept == "Общие расходы" %} selected{% endif %}>Общие расходы</option></select></label>
+            <button class="pk-btn pk-btn-primary">Показать</button>
+            <div class="pk-pl-panel-end">
+                <a href="?{{ query }}&export=xlsx" class="pk-btn pk-btn-excel"><span class="material-symbols-outlined">table_view</span>Excel</a>
+                <button type="button" class="pk-btn" onclick="window.print()"><span class="material-symbols-outlined">print</span>Печать</button>
+            </div>
+        </form>
+        <div class="pk-cf-scroll">
+            <table class="pk-cf-table pk-pl-table pk-cx-st">
+                <thead><tr>
+                    <th class="pk-cf-name">Объект</th><th>Ввод</th><th>Срок</th>
+                    <th class="pk-cf-num">Стоимость</th><th class="pk-cf-num">Накоплено на начало</th>
+                    <th class="pk-cf-num pk-cf-total">За период</th><th class="pk-cf-num">Накоплено на конец</th>
+                    <th class="pk-cf-num">Остаток</th><th class="pk-cf-num">Осталось мес.</th>
+                </tr></thead>
+                <tbody>
+                    {% for g in st.groups %}
+                        <tr class="pk-cf-activity"><th class="pk-cf-name">{{ g.name }}</th><td></td><td></td>
+                            <td class="pk-cf-num">{{ g.sum_v.cost }}</td><td class="pk-cf-num">{{ g.sum_v.before }}</td>
+                            <td class="pk-cf-num pk-cf-total">{{ g.sum_v.period }}</td><td class="pk-cf-num">{{ g.sum_v.acc }}</td>
+                            <td class="pk-cf-num">{{ g.sum_v.left }}</td><td></td></tr>
+                        {% for r in g.rows %}
+                            <tr class="pk-cf-article">
+                                <th class="pk-cf-name"><a href="{{ r.url }}" class="pk-cf-link">{{ r.a.name }}</a><div class="pk-bd-muted">{{ r.a.get_category_display }}</div></th>
+                                <td>{{ r.start_v }}</td><td>{{ r.term }}</td>
+                                <td class="pk-cf-num">{{ r.cost_v }}</td><td class="pk-cf-num">{{ r.before_v }}</td>
+                                <td class="pk-cf-num pk-cf-total">{{ r.period_v }}</td><td class="pk-cf-num">{{ r.acc_v }}</td>
+                                <td class="pk-cf-num">{{ r.left_v }}</td><td class="pk-cf-num">{{ r.months_left }}</td>
+                            </tr>
+                        {% endfor %}
+                    {% empty %}
+                        <tr><td colspan="9"><div class="pk-dd-empty">За этот период объектов нет</div></td></tr>
+                    {% endfor %}
+                    {% if st.groups %}
+                        <tr class="pk-cf-net"><th class="pk-cf-name">Итого</th><td></td><td></td>
+                            <td class="pk-cf-num">{{ total_v.cost }}</td><td class="pk-cf-num">{{ total_v.before }}</td>
+                            <td class="pk-cf-num pk-cf-total">{{ total_v.period }}</td><td class="pk-cf-num">{{ total_v.acc }}</td>
+                            <td class="pk-cf-num">{{ total_v.left }}</td><td></td></tr>
+                    {% endif %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+{% endblock %}

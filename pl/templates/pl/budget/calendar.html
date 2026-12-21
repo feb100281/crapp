@@ -1,0 +1,83 @@
+{% extends "admin/base_site.html" %}
+{% block content %}
+<div class="pk-cf-page pk-pl-strict pk-bd">
+    <div class="pk-dash">
+        <div class="pk-hero">
+            <div class="pk-hero-kicker">Маркетинг · {{ year|stringformat:'d' }}</div>
+            <div class="pk-hero-title">Календарь маркетинга</div>
+            <div class="pk-hero-sub">Кампании попадают в бюджет: затраты — на счёт маркетинга подразделения по дням кампании, ожидаемый рост — в выручку на время кампании. Канал — подстатья маркетинга из справочника статей ДДС, счёт P&amp;L берётся из её привязки. Факт — платежи по этой статье за даты кампании (если указаны ИНН — только им), без НДС. После сохранения кампании бюджет-черновик пересчитывается сам.</div>
+        </div>
+        <div class="pk-kpi-grid">
+            <div class="pk-kpi-card"><div class="pk-kpi-label">Кампании</div><div class="pk-kpi-value">{{ tot_plan }}</div><div class="pk-kpi-sub">{{ n }} в году</div></div>
+            <div class="pk-kpi-card"><div class="pk-kpi-label">Маркетинг в бюджете</div><div class="pk-kpi-value">{{ tot_bud }}</div><div class="pk-kpi-sub">{% if main %}{{ main.name }}{% if main.is_main %} · основной{% endif %}{% else %}бюджета на год нет{% endif %}</div></div>
+            <div class="pk-kpi-card"><div class="pk-kpi-label">Маркетинг по факту</div><div class="pk-kpi-value">{{ tot_fact }}</div><div class="pk-kpi-sub">P&amp;L, без НДС</div></div>
+        </div>
+        <div class="pk-export-bar">
+            <a href="{{ add_url }}" class="pk-btn pk-btn-primary"><span class="material-symbols-outlined">add</span>Кампания</a>
+            <a href="{{ list_url }}" class="pk-btn">Списком</a>
+            {% if main %}<a href="{% url 'admin:pl_budget_edit' main.pk %}" class="pk-btn">Бюджет {{ year|stringformat:'d' }}</a>{% endif %}
+        </div>
+    </div>
+
+    <div class="pk-card pk-mk">
+        <div class="pk-pl-panel">
+            <div class="pk-pl-field"><span class="pk-pl-field-label">Год</span>
+                <div class="pk-seg">{% for y in years %}<a href="?y={{ y|stringformat:'d' }}{% if chan %}&ch={{ chan }}{% endif %}" class="pk-seg-item{% if y == year %} pk-seg-active{% endif %}">{{ y|stringformat:'d' }}</a>{% endfor %}</div>
+            </div>
+            <div class="pk-pl-field"><span class="pk-pl-field-label">Канал</span>
+                <div class="pk-seg">
+                    <a href="?y={{ year|stringformat:'d' }}" class="pk-seg-item{% if not chan %} pk-seg-active{% endif %}">Все</a>
+                    {% for code, label, color in channels %}<a href="?y={{ year|stringformat:'d' }}&ch={{ code }}" class="pk-seg-item{% if chan == code %} pk-seg-active{% endif %}" title="{{ code }}"><span class="pk-mk-dot" style="--c:{{ color }}"></span>{{ label }}</a>{% endfor %}
+                </div>
+            </div>
+        </div>
+
+        <div class="pk-mk-grid">
+            <div class="pk-mk-row pk-mk-head">
+                <div class="pk-mk-name">Кампания</div>
+                <div class="pk-mk-track">{% for m in months %}<div class="pk-mk-mon" style="width:{{ m.w }}%">{{ m.label }}</div>{% endfor %}</div>
+                <div class="pk-mk-num">Бюджет</div><div class="pk-mk-num">Факт</div>
+            </div>
+            {% for g in groups %}
+                <div class="pk-mk-row pk-mk-group">
+                    <div class="pk-mk-name"><span class="pk-mk-dot" style="--c:{{ g.color }}"></span>{{ g.label }}</div>
+                    <div class="pk-mk-track"></div><div class="pk-mk-num">{{ g.total }}</div><div class="pk-mk-num"></div>
+                </div>
+                {% for x in g.items %}
+                    <div class="pk-mk-row{% if x.c.status == 'CANCEL' %} pk-mk-cancel{% endif %}">
+                        <div class="pk-mk-name"><a href="{{ x.url }}">{{ x.c.name }}</a><span>{{ x.c.department.name|default:"вся компания" }}{% if x.c.account %} · {{ x.c.account.code }}{% endif %}{% if x.c.uplift %} · +{{ x.c.uplift|floatformat:"-1" }}% выручки{% endif %}</span></div>
+                        <div class="pk-mk-track">
+                            {% for m in months %}<div class="pk-mk-cell" style="width:{{ m.w }}%"></div>{% endfor %}
+                            {% if today_left %}<div class="pk-mk-today" style="left:{{ today_left }}%"></div>{% endif %}
+                            <a href="{{ x.url }}" class="pk-mk-bar pk-mk-st-{{ x.c.status|lower }}" style="left:{{ x.left }}%;width:{{ x.width }}%;--c:{{ x.color }}"
+                               title="{{ x.c.name }} · {{ x.dates }} · {{ x.budget }} ₽{% if x.c.goal %} · {{ x.c.goal }}{% endif %}"><span>{{ x.c.name }}</span></a>
+                        </div>
+                        <div class="pk-mk-num">{{ x.budget }}</div>
+                        <div class="pk-mk-num{% if x.over %} pk-bd-bad{% endif %}" title="{{ x.fact_tip }}">{{ x.fact }}</div>
+                    </div>
+                {% endfor %}
+            {% empty %}
+                <div class="pk-dd-empty">Кампаний в {{ year|stringformat:'d' }} году нет. <a href="{{ add_url }}" class="pk-cf-link">Добавить первую</a></div>
+            {% endfor %}
+
+            <div class="pk-mk-row pk-mk-totals">
+                <div class="pk-mk-name">По месяцам<span><i class="pk-mk-key pk-mk-key-bud"></i>бюджет <i class="pk-mk-key pk-mk-key-fact"></i>факт <i class="pk-mk-key pk-mk-key-plan"></i>кампании</span></div>
+                <div class="pk-mk-track">
+                    {% for m in months %}
+                        <div class="pk-mk-col" style="width:{{ m.w }}%" title="{{ m.label }}: бюджет {{ m.bud|default:'0' }} · факт {{ m.fact|default:'0' }} · кампании {{ m.plan|default:'0' }}">
+                            <div class="pk-mk-bars">
+                                <i class="pk-mk-b pk-mk-b-bud" style="height:{{ m.h_bud }}%"></i>
+                                <i class="pk-mk-b pk-mk-b-fact{% if m.over %} pk-mk-b-over{% endif %}" style="height:{{ m.h_fact }}%"></i>
+                                <i class="pk-mk-b pk-mk-b-plan" style="height:{{ m.h_plan }}%"></i>
+                            </div>
+                            <div class="pk-mk-v">{{ m.bud }}</div>
+                            <div class="pk-mk-v pk-mk-v-f{% if m.over %} pk-bd-bad{% endif %}">{{ m.fact }}</div>
+                        </div>
+                    {% endfor %}
+                </div>
+                <div class="pk-mk-num">{{ tot_bud }}</div><div class="pk-mk-num">{{ tot_fact }}</div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

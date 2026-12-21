@@ -132,13 +132,14 @@ class DepartmentAdmin(RebuildMixin, AppModelAdmin):
             "departments": list(Department.objects.filter(is_active=True).values_list("pk", "name")),
             "unknown": sum(1 for r in rows if not r["dept"]),
         })
-    list_display = ("swatch", "name", "city", "color", "aliases_list", "match_in_text", "is_store", "sort",
+    list_display = ("swatch", "name", "city", "color", "aliases_list", "match_in_text", "is_store", "area", "lease_end", "alloc_out", "alloc_base", "sort",
                     "employees_n", "is_active")
     list_display_links = ("name",)
-    list_editable = ("city", "color", "match_in_text", "is_store", "sort", "is_active")
+    list_editable = ("city", "color", "match_in_text", "is_store", "area", "lease_end", "alloc_out", "alloc_base", "sort", "is_active")
     list_filter = (("city", RelatedDropdownFilter), "is_store", "is_active")
     search_fields = ("name", "aliases", "city__name")
-    fields = ("name", "city", "color", "aliases", "match_in_text", "is_store", "sort", "is_active")
+    fields = ("name", "city", "color", "aliases", "match_in_text", ("is_store", "area"), "lease_end", ("alloc_out", "alloc_base"),
+              "sort", "is_active")
 
     def formfield_for_dbfield(self, db_field, request, **kwargs):
         # написания — простой текст по строкам, без редактора с HTML
@@ -174,7 +175,7 @@ class PLSettingsAdmin(RebuildMixin, AppModelAdmin):
     """Одна запись: из списка сразу в карточку."""
 
     actions_list = ["rebuild_pl"]
-    fields = ("cost_source", "cost_method", "alloc_base")
+    fields = ("cost_source", "cost_method", "alloc_base", "unalloc_to_common")
 
     def has_add_permission(self, request):
         return False
@@ -209,14 +210,16 @@ class AllocRuleAdmin(RebuildMixin, AppModelAdmin):
     """Исключения из общей базы распределения (общая база — в «Настройках P&L»)."""
 
     actions_list = ["rebuild_pl"]
-    list_display = ("account", "base", "note")
-    list_editable = ("base",)
-    fields = ("account", "base", "note")
+    list_display = ("account", "base", "base_account", "note")
+    list_editable = ("base", "base_account")
+    fields = ("account", "base", "base_account", "note")
     autocomplete_fields = ()
 
     def formfield_for_foreignkey(self, db_field, request, **kwargs):
         if db_field.name == "account":
             kwargs["queryset"] = _pl_accounts()
+        if db_field.name == "base_account":
+            kwargs["queryset"] = _pl_accounts().filter(section=21).order_by("code")
         return super().formfield_for_foreignkey(db_field, request, **kwargs)
 
     def changelist_view(self, request, extra_context=None):
@@ -344,6 +347,7 @@ class ModeFilter(admin.SimpleListFilter):
         return queryset.filter(mode=self.value()) if self.value() else queryset
 
 
+SKIP_NOTE = "Проверено: не в P&L"
 NEW_NOTE = "Новая статья"      # ставит seed.ensure_maps для статьи без привязки
 
 
@@ -372,7 +376,10 @@ def _map_state(obj, turnover: float, groups: set | None = None) -> str:
     """ok / accrual / none / idle / noacc / new — как статья попадает в P&L."""
     if obj.mode == "NONE":
         # вне P&L по смыслу — инвестиционные, финансовые и технические статьи; проверяем только операционные
-        return "none" if turnover and (obj.cf_item.code or "").startswith("1") else "idle"
+        if not (turnover and (obj.cf_item.code or "").startswith("1")):
+            return "idle"
+        note = obj.note or ""
+        return "skip" if note and not note.startswith(NEW_NOTE) else "none"
     if obj.mode == "PL" and not obj.account_id:
         return "noacc"
     if (obj.note or "").startswith(NEW_NOTE):
@@ -387,6 +394,7 @@ STATE_BADGE = {
     "accrual": ("из начислений 1С", "info", "description"),
     "idle": ("не в P&L", "gray", None),
     "none": ("не в P&L · есть оплаты", "danger", "error"),
+    "skip": ("не в P&L · проверено", "gray", "check"),
     "noacc": ("не выбран счёт", "danger", "error"),
     "new": ("новая — проверьте счёт", "warning", "fiber_new"),
     "group": ("в P&L · «прочее» группы", "info", "subdirectory_arrow_right"),
@@ -399,7 +407,7 @@ class MapStateFilter(admin.SimpleListFilter):
 
     def lookups(self, request, model_admin):
         return [("problem", "Требует внимания"), ("group", "На счёте-группе («прочее»)"), ("none", "Не в P&L, но есть оплаты"),
-                ("noacc", "Не выбран счёт"), ("new", "Новые статьи"), ("idle", "Не в P&L, оплат нет")]
+                ("noacc", "Не выбран счёт"), ("new", "Новые статьи"), ("skip", "Не в P&L — проверено"), ("idle", "Не в P&L, оплат нет")]
 
     def queryset(self, request, queryset):
         if not self.value():
@@ -420,12 +428,13 @@ class CFPLMapAdmin(RebuildMixin, AppModelAdmin):
     list_filter = (MapStateFilter, ModeFilter, ("account", RelatedDropdownFilter))
     actions = ["mark_checked"]
 
-    @admin.action(description="Счёт проверен — снять метку «новая»")
+    @admin.action(description="Проверено — убрать из «Требует внимания»")
     def mark_checked(self, request, queryset):
         from django.contrib import messages
 
         n = queryset.filter(note__startswith=NEW_NOTE).update(note="")
-        messages.success(request, f"Метка «новая» снята: {n}.")
+        m = queryset.filter(mode="NONE", note="").update(note=SKIP_NOTE)
+        messages.success(request, f"Отмечено как проверенное: {n + m}.")
 
     def changelist_view(self, request, extra_context=None):
         from django.contrib import messages
@@ -446,11 +455,12 @@ class CFPLMapAdmin(RebuildMixin, AppModelAdmin):
             if fresh:
                 messages.warning(request, "Новые статьи ДДС: " + ", ".join(
                     f"{m.cf_item.code} {m.cf_item.name} → {m.account or 'счёт не выбран'}" for m in fresh[:8])
-                    + ". Проверьте счёт, затем отметьте их и выберите действие «Счёт проверен».")
+                    + ". Проверьте счёт, затем отметьте их и выберите действие «Проверено».")
             if bad:
                 messages.warning(request, format_html(
                     "Требуют внимания {} операционных статей ДДС: есть оплаты за год, но в P&L они не попадают "
-                    "или счёт не выбран / не проверен. <a href=\"?state=problem\" class=\"underline\">Показать</a>", len(bad)))
+                    "или счёт не выбран / не проверен. Если так и задумано — отметьте строки и выберите действие "
+                    "«Проверено». <a href=\"?state=problem\" class=\"underline\">Показать</a>", len(bad)))
         return super().changelist_view(request, extra_context)
 
     def _turn(self, obj) -> float:
