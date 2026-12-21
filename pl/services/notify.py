@@ -20,6 +20,7 @@ class Letter:
     digest: bool = False
     channels: list[str] = field(default_factory=list)
     skipped: int = 0            # сигналов не повторяем — уже уходили
+    problem: str = ""
 
     @property
     def empty(self) -> bool:
@@ -47,7 +48,10 @@ def plan(p: Pulse) -> list[Letter]:
                     l.skipped += 1
                     continue
                 l.signals.append(s)
-        if r.tg_user_id and r.tg_user.is_active:
+        tg = r.tg_user if r.tg_user_id else None
+        if r.tg_user_id and tg is None:
+            l.problem = "Telegram: человек не найден среди подключённых к боту — выберите заново"
+        elif tg is not None and tg.is_active:
             l.channels.append("telegram")
         if r.email:
             l.channels.append("email")

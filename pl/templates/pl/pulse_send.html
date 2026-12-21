@@ -41,6 +41,7 @@
                     <div class="pk-ps-what">
                         {% if l.digest %}<span class="pk-ps-tag">сводка</span>{% endif %}
                         {% if l.signals %}<span class="pk-ps-tag pk-ps-tag-bad">сигналов: {{ l.signals|length }}</span>{% endif %}
+                        {% if l.problem %}<span class="pk-ps-tag pk-ps-tag-off">{{ l.problem }}</span>{% endif %}
                         {% if l.skipped %}<span class="pk-ps-tag pk-ps-tag-off" title="уже уходили и не выросли">повторов не будет: {{ l.skipped }}</span>{% endif %}
                         {% if l.empty %}<span class="pk-ps-tag pk-ps-tag-off">нечего отправлять</span>{% endif %}
                     </div>
