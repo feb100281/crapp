@@ -94,8 +94,8 @@ def _email(to: str, subject: str, html: str, text: str) -> None:
     msg.send()
 
 
-def send(p: Pulse, user=None) -> NotifySend:
-    base = getattr(settings, "SITE_URL", "")
+def send(p: Pulse, user=None, base_url: str = "") -> NotifySend:
+    base = getattr(settings, "SITE_URL", "") or base_url      # без SITE_URL — адрес, с которого нажали кнопку
     log, ok, bad = [], 0, 0
     for l in plan(p):
         if l.empty or not l.channels:

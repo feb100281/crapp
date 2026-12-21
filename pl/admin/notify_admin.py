@@ -71,7 +71,7 @@ class NotifyRecipientAdmin(AppModelAdmin):
         if request.method == "POST":
             if not self.has_change_permission(request):
                 raise PermissionDenied
-            s = notify.send(p, request.user)
+            s = notify.send(p, request.user, request.build_absolute_uri("/").rstrip("/"))
             if s.failed:
                 messages.warning(request, f"Отправлено: {s.sent}, ошибок: {s.failed}. Подробности — в истории рассылки.")
             elif s.sent:
