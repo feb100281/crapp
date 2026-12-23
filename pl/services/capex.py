@@ -28,21 +28,29 @@ def _net(gross: float, d: date, text: str) -> float:
 
 
 @transaction.atomic
-def sync_payments() -> int:
-    """Платежи по инвестиционным статьям (выплаты) → кандидаты. Возвращает число новых."""
+def sync_payments() -> dict:
+    """Платежи по инвестиционным статьям (выплаты) → кандидаты.
+
+    Платёж, который в ДДС перенесли на другую (не инвестиционную) статью, убирается из разбора и из объекта.
+    """
     common = Department.objects.get(name=COMMON)
     company = Department.objects.filter(name=COMPANY).first()
     names = DeptNames(common, company)
-    known = set(AssetPayment.objects.values_list("key", flat=True))
-    new = []
+    have = {k: (pk, cf) for k, pk, cf in AssetPayment.objects.values_list("key", "pk", "cf_code")}
+    seen, new, moved = set(), [], []
     for o in (CashFlow.objects.filter(activity=2, amount_rub__lt=0, is_conversion=False)
               .only("source", "line_id", "journal_line_id", "date", "ba_id", "amount_rub", "cp_name", "inn",
                     "description", "cf_code", "cf_name").iterator(chunk_size=2000)):
         key = src_key(o.source, o.line_id, o.journal_line_id, o.date, o.ba_id, o.amount_rub, o.cp_name,
                       o.description)
-        if key in known:
+        if key in seen:
             continue
-        known.add(key)
+        seen.add(key)
+        if key in have:
+            pk, cf = have[key]
+            if cf != (o.cf_code or ""):
+                moved.append((pk, o.cf_code or "", o.cf_name or ""))
+            continue
         gross = -float(o.amount_rub)
         d = names.find(o.description or "")
         new.append(AssetPayment(key=key, date=o.date, cf_code=o.cf_code or "", cf_name=o.cf_name or "",
@@ -50,7 +58,20 @@ def sync_payments() -> int:
                                 gross=round(gross, 2), net=round(_net(gross, o.date, o.description), 2),
                                 dept_guess=d.name if d else ""))
     AssetPayment.objects.bulk_create(new, batch_size=1000)
-    return len(new)
+    for pk, code, name in moved:                 # другая инвестиционная статья — обновляем
+        AssetPayment.objects.filter(pk=pk).update(cf_code=code, cf_name=name)
+    gone = AssetPayment.objects.exclude(key__in=seen) if seen else AssetPayment.objects.none()
+    hit = list(Asset.objects.filter(payments__in=gone).distinct())
+    out = {"new": len(new), "gone": gone.count(), "assets": [a.name for a in hit]}
+    gone.delete()
+    for a in hit:                                # стоимость объекта без убранных платежей
+        if a.payments.exists() or a.amount_manual:
+            a.recalc_amount()
+            a.save(update_fields=["amount"])
+        else:
+            a.amount = 0
+            a.save(update_fields=["amount"])
+    return out
 
 
 def suggestions() -> list[dict]:

@@ -1,0 +1,62 @@
+{% extends "admin/base_site.html" %}
+{% block content %}
+<div class="pk-cf-page pk-pl-strict pk-bd">
+    <div class="pk-dash">
+        <div class="pk-hero">
+            <div class="pk-hero-kicker">P&amp;L · данные 1С</div>
+            <div class="pk-hero-title">Проверка приходов</div>
+            <div class="pk-hero-sub">Цена за штуку в приходе сравнивается с себестоимостью этого товара по 1С (отчёт продаж: закупка + доп. расходы); если закупки нет — с обычной ценой продажи без НДС. Строка «завышена», если цена выше в {{ limit_1c|floatformat:0 }}+ раза (или в {{ limit_sale|floatformat:1 }}+ раза к цене продажи, если себестоимости 1С нет). Приход показывается целиком, если в нём есть хотя бы одна такая строка.</div>
+        </div>
+        <div class="pk-kpi-grid">
+            <div class="pk-kpi-card"><div class="pk-kpi-label">Подозрительных приходов</div><div class="pk-kpi-value">{{ res.docs|length }}</div><div class="pk-kpi-sub">строк в них: {{ res.lines|length }}</div></div>
+            <div class="pk-kpi-card"><div class="pk-kpi-label">Сумма этих приходов</div><div class="pk-kpi-value">{{ amount_v }}</div><div class="pk-kpi-sub">₽ без НДС, все строки</div></div>
+            <div class="pk-kpi-card"><div class="pk-kpi-label">Лишнее</div><div class="pk-kpi-value">{{ excess_v }}</div><div class="pk-kpi-sub">по завышенным строкам сверх ожидаемого</div></div>
+        </div>
+    </div>
+    <div class="pk-card pk-cf-card" x-data="{ open: {} }">
+        <div class="pk-pl-panel">
+            <span class="pk-bd-muted">Нажмите на приход, чтобы увидеть строки. Отсортировано по сумме лишнего.</span>
+            {% if show_old %}<a href="?" class="pk-btn">Только новая база</a>{% else %}<a href="?old=1" class="pk-btn" title="В старой базе валютных пересчётов нет — расхождения там обычно разница цен за годы">Показать и старую базу</a>{% endif %}
+            <div class="pk-pl-panel-end">
+                <a href="?{% if show_old %}old=1&amp;{% endif %}export=xlsx" class="pk-btn pk-btn-excel"><span class="material-symbols-outlined">table_view</span>Скачать Excel для 1С</a>
+            </div>
+        </div>
+        <div class="pk-cf-scroll">
+            <table class="pk-cf-table pk-pl-table pk-ic">
+                <thead><tr>
+                    <th class="pk-cf-name">Приход</th><th>Поставщик</th><th>База 1С</th>
+                    <th class="pk-cf-num">Строк</th><th class="pk-cf-num">Завышено</th>
+                    <th class="pk-cf-num">Сумма прихода</th><th class="pk-cf-num">Завышенные строки</th>
+                    <th class="pk-cf-num">Ожидалось</th><th class="pk-cf-num">Завышение</th><th class="pk-cf-num pk-cf-total">Лишнее</th>
+                </tr></thead>
+                {% for d in res.docs %}
+                <tbody>
+                    <tr class="pk-ic-doc" x-on:click="open[{{ forloop.counter }}] = !open[{{ forloop.counter }}]">
+                        <th class="pk-cf-name"><span class="material-symbols-outlined pk-ic-chev" x-bind:class="open[{{ forloop.counter }}] && 'pk-ic-open'">chevron_right</span>{{ d.number }} <span class="pk-bd-muted">от {{ d.date|date:"d.m.Y" }}</span></th>
+                        <td>{{ d.supplier }}</td><td>{{ d.base }}</td>
+                        <td class="pk-cf-num">{{ d.rows }}</td>
+                        <td class="pk-cf-num">{{ d.rows_bad }}{% if d.rows_unknown %} <span class="pk-bd-muted" title="не с чем сравнить">+{{ d.rows_unknown }}?</span>{% endif %}</td>
+                        <td class="pk-cf-num">{{ d.amount_v }}</td><td class="pk-cf-num">{{ d.amount_bad_v }}</td>
+                        <td class="pk-cf-num">{{ d.expected_v }}</td><td class="pk-cf-num">{{ d.ratio_text }}</td>
+                        <td class="pk-cf-num pk-cf-total">{{ d.excess_v }}</td>
+                    </tr>
+                    {% for x in d.items %}
+                    <tr class="pk-ic-line{% if x.status == 'завышено' %} pk-ic-bad{% elif x.status == 'не с чем сравнить' %} pk-ic-unk{% endif %}" x-show="open[{{ forloop.parentloop.counter }}]" style="display:none">
+                        <td class="pk-cf-name pk-ic-item" colspan="3">{{ x.item }}<div class="pk-bd-muted">{{ x.characteristic|truncatechars:90 }}</div></td>
+                        <td class="pk-cf-num">{{ x.qty|floatformat:0 }} шт.</td>
+                        <td class="pk-cf-num"><span class="pk-ic-st">{{ x.status }}</span></td>
+                        <td class="pk-cf-num">{{ x.amount_v }}</td>
+                        <td class="pk-cf-num">{{ x.unit_v }}<div class="pk-bd-muted">за шт.</div></td>
+                        <td class="pk-cf-num">{% if x.ref_v %}{{ x.ref_v }}<div class="pk-bd-muted">{{ x.ref_base }}</div>{% endif %}</td>
+                        <td class="pk-cf-num">{{ x.ratio_v }}</td><td class="pk-cf-num pk-cf-total"></td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+                {% empty %}
+                <tbody><tr><td colspan="10">Подозрительных приходов нет.</td></tr></tbody>
+                {% endfor %}
+            </table>
+        </div>
+    </div>
+</div>
+{% endblock %}

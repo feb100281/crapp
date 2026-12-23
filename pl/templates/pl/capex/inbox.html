@@ -9,6 +9,8 @@
         </div>
         <div class="pk-export-bar">
             <a href="{{ rebuild_url }}" class="pk-btn pk-btn-primary" title="Амортизация объектов попадёт в P&amp;L"><span class="material-symbols-outlined">refresh</span>Пересчитать P&amp;L</a>
+            <form method="post" style="display:contents">{% csrf_token %}<input type="hidden" name="what" value="rebuild_cf">
+                <button class="pk-btn" title="После смены статьи в выписке — пересобрать ДДС и обновить этот список"><span class="material-symbols-outlined">table_chart</span>Пересчитать ДДС</button></form>
             <a href="{{ registry_url }}" class="pk-btn"><span class="material-symbols-outlined">inventory_2</span>Реестр</a>
             <a href="{% url 'admin:pl_asset_payback' %}" class="pk-btn"><span class="material-symbols-outlined">savings</span>Окупаемость магазинов</a>
             <span class="pk-bd-muted">не разобрано: {{ groups|length }} групп · {{ total }} ₽ без НДС{% if ignored %} · «не капвложение»: {{ ignored }}{% endif %}</span>
@@ -21,6 +23,7 @@
             <div class="pk-seg">
                 <label class="pk-seg-item" x-bind:class="what === 'create' && 'pk-seg-active'"><input type="radio" name="what" value="create" x-model="what" hidden>Создать объект</label>
                 <label class="pk-seg-item" x-bind:class="what === 'attach' && 'pk-seg-active'"><input type="radio" name="what" value="attach" x-model="what" hidden>Добавить к объекту</label>
+                <label class="pk-seg-item" x-bind:class="what === 'small' && 'pk-seg-active'" title="Мелкие покупки: в P&amp;L сразу, в месяце оплаты"><input type="radio" name="what" value="small" x-model="what" hidden>Сразу в P&amp;L</label>
                 <label class="pk-seg-item" x-bind:class="what === 'ignore' && 'pk-seg-active'"><input type="radio" name="what" value="ignore" x-model="what" hidden>Не капвложение</label>
             </div>
             <div class="pk-cx-fields" x-show="what === 'create'">
@@ -35,26 +38,46 @@
             </div>
             <div class="pk-cx-fields" x-show="what === 'attach'" style="display:none">
                 <label class="pk-bd-f pk-cx-wide"><span>Объект</span>
-                    <select name="asset" class="pk-select"><option value="">—</option>{% for a in assets %}<option value="{{ a.pk }}">{{ a.name }} · {{ a.start|date:"m.Y" }}</option>{% endfor %}</select></label>
+                    <select name="asset" class="pk-select" x-model="asset"><option value="">—</option>{% for dept, items in asset_groups %}<optgroup label="{{ dept }}">{% for a in items %}<option value="{{ a.pk }}">{{ a.label }}</option>{% endfor %}</optgroup>{% endfor %}</select></label>
+                <div class="pk-bd-muted pk-cx-wide">Стоимость объекта увеличится. Оплаты до ввода в эксплуатацию списываются с месяца ввода, более поздние — с месяца оплаты до конца срока объекта; прошлые месяцы не меняются.</div>
+            </div>
+            <div class="pk-cx-fields pk-cx-note" x-show="what === 'small'" style="display:none">
+                <div class="pk-bd-muted pk-cx-wide">Отмеченные платежи спишутся в P&amp;L целиком в месяце оплаты — без растягивания на срок. Они попадут в объект «Мелкое оборудование · подразделение · год»; в реестре любой платёж можно убрать обратно.</div>
             </div>
             <div class="pk-cx-go">
-                <span class="pk-bd-muted" x-text="sel ? 'отмечено групп: ' + sel + ' · ' + sum.toLocaleString('ru-RU', {maximumFractionDigits: 0}) + ' ₽ без НДС' : 'отметьте платежи ниже'"></span>
+                <span class="pk-bd-muted" x-text="sel ? 'отмечено платежей: ' + sel + ' · ' + sum.toLocaleString('ru-RU', {maximumFractionDigits: 0}) + ' ₽ без НДС' : 'отметьте платежи ниже'"></span>
                 <button class="pk-btn pk-btn-primary" x-bind:disabled="!sel">Выполнить</button>
+            </div>
+        </div>
+
+        <div class="pk-card pk-cx-filter">
+            <label class="pk-bd-f pk-cx-wide"><span>Поиск</span><input class="pk-input" type="search" x-model="q" placeholder="контрагент, назначение платежа, статья"></label>
+            <label class="pk-bd-f"><span>Подразделение</span>
+                <select class="pk-select" x-model="fd"><option value="">все</option>{% for d in f_depts %}<option>{{ d }}</option>{% endfor %}<option value="-">не найдено</option></select></label>
+            <label class="pk-bd-f"><span>Статья</span>
+                <select class="pk-select" x-model="fc"><option value="">все</option>{% for c in f_cfs %}<option>{{ c }}</option>{% endfor %}</select></label>
+            {% if small_limit %}<label class="pk-bd-check pk-cx-onlysmall"><input type="checkbox" x-model="onlySmall">только мелкие (до {{ small_limit }} ₽)</label>{% endif %}
+            <div class="pk-cx-fgo">
+                <span class="pk-bd-muted" x-text="'показано ' + shown + ' из {{ groups|length }}'"></span>
+                <button type="button" class="pk-btn" x-on:click="pickAll()" x-bind:disabled="!shown">Отметить показанные</button>
+                <button type="button" class="pk-btn" x-on:click="clearAll()" x-show="sel" x-cloak>Снять отметки</button>
             </div>
         </div>
 
         <div class="pk-card pk-cx-list">
             {% for g in groups %}
-                <label class="pk-cx-row">
-                    <input type="checkbox" name="ids" value="{{ g.ids }}" data-net="{{ g.net|floatformat:'2u' }}" data-name="{{ g.name }}" data-dept="{{ g.dept }}" data-cat="{{ g.cat }}" data-life="{{ g.life }}" data-start="{{ g.start|date:'Y-m' }}">
+                <label class="pk-cx-row" data-small="{{ g.has_small|yesno:'1,' }}" data-q="{{ g.q }}" data-fdept="{{ g.dept|default:'-' }}" data-fcf="{{ g.cf_name }}" x-show="visible($el)">
+                    <input type="checkbox" class="pk-cx-g" data-name="{{ g.name }}" data-dept="{{ g.dept }}" data-cat="{{ g.cat }}" data-life="{{ g.life }}" data-start="{{ g.start|date:'Y-m' }}" data-match="{{ g.match.pk|default:'' }}">
                     <span class="pk-cx-main">
                         <b>{{ g.cp }}</b>
                         <em>{{ g.cf_name }} · {{ g.items|length }} плат. · {{ g.first|date:"d.m.Y" }}{% if g.last != g.first %} – {{ g.last|date:"d.m.Y" }}{% endif %}</em>
                         <details class="pk-cx-items" onclick="event.stopPropagation()"><summary>платежи</summary>
-                            {% for p in g.items %}<div><span>{{ p.date|date:"d.m.Y" }}</span><span>{{ p.text|truncatechars:140 }}</span><b>{{ p.gross_v }}</b></div>{% endfor %}
+                            <div class="pk-cx-hint">можно отметить отдельные платежи — например, разные покупки одного поставщика с разными сроками</div>
+                            {% for p in g.items %}<div class="pk-cx-pay"><input type="checkbox" name="ids" value="{{ p.pk }}" data-small="{{ p.small|yesno:'1,' }}" data-net="{{ p.net|floatformat:'2u' }}" data-start="{{ p.date|date:'Y-m' }}"><span>{{ p.date|date:"d.m.Y" }}</span><span>{% if p.small %}<i class="pk-cx-small">мелкая</i> {% endif %}{{ p.text|truncatechars:140 }}{% if p.src_url %} <a href="{{ p.src_url }}" target="_blank" class="pk-cx-src" title="Открыть строку выписки в новом окне — там можно поменять статью ДДС">в выписке ↗</a>{% endif %}</span><b>{{ p.gross_v }}</b></div>{% endfor %}
                         </details>
                     </span>
-                    <span class="pk-cx-dept">{% if g.dept %}{{ g.dept }}{% else %}<i>подразделение не найдено</i>{% endif %}</span>
+                    <span class="pk-cx-dept">{% if g.dept %}{{ g.dept }}{% else %}<i>подразделение не найдено</i>{% endif %}
+                        {% if g.match %}<em class="pk-cx-match" title="Уже есть объект этой категории в подразделении — при выборе предложим добавить к нему">есть объект: {{ g.match.name|truncatechars:48 }} · с {{ g.match.start|date:"m.Y" }}</em>{% endif %}</span>
                     <span class="pk-cx-sum"><b>{{ g.net_v }}</b><em>с НДС {{ g.gross_v }}</em></span>
                 </label>
             {% empty %}
@@ -67,18 +90,68 @@
     function pkCx() {
         return {
             what: "create", name: "", dept: "", cat: "OTHER", start: "", life: 36, lease: false, sel: 0, sum: 0,
+            q: "", fd: "", fc: "", asset: "", onlySmall: false,
             lifeOf: {{ life_of|safe }},
+            visible(el) {
+                const words = this.q.toLowerCase().split(/\s+/).filter(Boolean);
+                return (!this.fd || el.dataset.fdept === this.fd) && (!this.fc || el.dataset.fcf === this.fc)
+                    && (!this.onlySmall || el.dataset.small === "1")
+                    && words.every((w) => el.dataset.q.includes(w));
+            },
+            get shown() {
+                this.q; this.fd; this.fc; this.onlySmall;
+                return [...this.$root.querySelectorAll(".pk-cx-row")].filter((el) => this.visible(el)).length;
+            },
+            pickAll() {
+                this.$root.querySelectorAll(".pk-cx-row").forEach((el) => {
+                    if (!this.visible(el)) return;
+                    const kids = [...el.querySelectorAll("input[name=ids]")];
+                    kids.forEach((b) => { if (!this.onlySmall || b.dataset.small === "1") b.checked = true; });
+                    const n = kids.filter((b) => b.checked).length, g = el.querySelector(".pk-cx-g");
+                    g.checked = n === kids.length; g.indeterminate = n > 0 && n < kids.length;
+                });
+                if (this.onlySmall) this.what = "small";
+                this.recount();
+            },
+            clearAll() {
+                this.$root.querySelectorAll(".pk-cx-row input[type=checkbox]").forEach((b) => {
+                    b.checked = false; b.indeterminate = false;
+                });
+                this.recount();
+            },
             pick(e) {
-                if (e.target.name !== "ids") return;
+                const t = e.target, row = t.closest && t.closest(".pk-cx-row");
+                if (!row || t.type !== "checkbox") return;
+                const g = row.querySelector(".pk-cx-g"), kids = [...row.querySelectorAll("input[name=ids]")];
+                if (t === g) {
+                    kids.forEach((b) => (b.checked = g.checked));
+                    g.indeterminate = false;
+                } else {
+                    const n = kids.filter((b) => b.checked).length;
+                    g.checked = n === kids.length;
+                    g.indeterminate = n > 0 && n < kids.length;
+                }
+                this.recount();
+            },
+            recount() {
                 const boxes = [...this.$root.querySelectorAll("input[name=ids]:checked")];
+                const groups = [...new Set(boxes.map((b) => b.closest(".pk-cx-row").querySelector(".pk-cx-g")))];
                 this.sel = boxes.length;
                 this.sum = boxes.reduce((s, b) => s + parseFloat(b.dataset.net || 0), 0);
-                const first = boxes[0];
-                if (first && boxes.length === 1 || (first && !this.name)) {
+                const first = groups[0];
+                if (first && (groups.length === 1 || !this.name)) {
                     this.name = first.dataset.name; this.dept = first.dataset.dept; this.cat = first.dataset.cat;
                     this.life = first.dataset.life;
                 }
                 if (boxes.length) this.start = boxes.map((b) => b.dataset.start).sort().pop();
+                const match = first && first.dataset.match;
+                if (this.what === "small" || this.what === "ignore") {
+                    // режим выбран вручную — не переключаем
+                } else if (match && groups.every((b) => b.dataset.match === match)) {
+                    this.what = "attach"; this.asset = match;          // есть такой объект — предлагаем добавить к нему
+                } else if (boxes.length && this.what === "attach" && !this.asset) {
+                    this.what = "create";
+                }
             },
         };
     }

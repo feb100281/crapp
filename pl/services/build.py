@@ -428,6 +428,10 @@ def _month(d: date) -> date:
 # ----------------------------------------------------------------------
 
 
+def _item_key(s) -> str:
+    return f"{s.item_guid}|{s.char_guid}" if s.item_guid else f"{s.item}|{s.characteristic}".lower()
+
+
 def build_sales(mart: Mart, depts: Departments, log) -> dict:
     from ..models import CostSource, PLSettings
 
@@ -466,6 +470,13 @@ def build_sales(mart: Mart, depts: Departments, log) -> dict:
             return False
         return by_receipts or not s.cost_total
 
+    # обычная цена товара — медиана цены за штуку по всем его продажам (скидки и уценки её не сдвигают)
+    unit_prices = defaultdict(list)
+    for s in sales:
+        if s.qty and s.qty > 0 and s.revenue_net > 0:
+            unit_prices[_item_key(s)].append(s.revenue_net / s.qty)
+    typical = {k: sorted(v)[len(v) // 2] for k, v in unit_prices.items()}
+
     # 2. себестоимость по приходам
     for s in sales:
         if not needs_cost(s):
@@ -475,8 +486,9 @@ def build_sales(mart: Mart, depts: Departments, log) -> dict:
             continue
         unit_net, unit_duty, how, note = found
         net, duty = round(unit_net * s.qty, 2), round(unit_duty * s.qty, 2)
-        if s.revenue_net and abs(net + duty) > abs(s.revenue_net) * MAX_COST_SHARE:
-            # цена прихода выше цены продажи в разы — в приходе не рубли или ошибка
+        ref = max(abs(s.revenue_net / s.qty) if s.qty else 0.0, typical.get(_item_key(s), 0.0))
+        if ref and unit_net + unit_duty > ref * MAX_COST_SHARE:
+            # цена прихода в разы выше обычной цены продажи — в приходе не рубли или ошибка
             price = f"{unit_net + unit_duty:,.0f}".replace(",", " ")
             s.est_note = f"приход не похож на правду ({price} ₽/шт., {note}); "
             continue

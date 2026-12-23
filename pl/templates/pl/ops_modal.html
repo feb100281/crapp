@@ -12,6 +12,7 @@
                 <a href="#" hx-get="{{ dept_url }}" hx-target="#pk-ops-body" class="pk-seg-item{% if view == 'dept' %} pk-seg-active{% endif %}">Подразделения</a>
             </div>
             {% if all_depts_url %}<a href="#" hx-get="{{ all_depts_url }}" hx-target="#pk-ops-body" class="pk-btn"><span class="material-symbols-outlined">filter_alt_off</span>Все подразделения</a>{% endif %}
+            {% if asset_url %}<a href="{{ asset_url }}" class="pk-btn" target="_blank"><span class="material-symbols-outlined">inventory_2</span>Открыть объект: платежи и график</a>{% endif %}
             {% if back_url %}<a href="#" hx-get="{{ back_url }}" hx-target="#pk-ops-body" class="pk-btn"><span class="material-symbols-outlined">arrow_back</span>Все контрагенты</a>{% endif %}
             {% if count %}<a href="{{ xlsx_url }}" class="pk-btn pk-btn-excel"><span class="material-symbols-outlined">download</span>Excel — строки, контрагенты, подразделения</a>{% endif %}
         </div>

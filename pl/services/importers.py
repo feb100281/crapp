@@ -21,6 +21,7 @@ from pathlib import Path
 
 import openpyxl
 from django.db import transaction
+from django.db.models import Q
 
 from ..models import (
     Employee, FileKind, ImportedFile, IncomeLine, PayrollLine, SaleLine,
@@ -92,7 +93,7 @@ def detect(rows: list[tuple]) -> str | None:
     head = " ".join(_s(v) for r in rows[:25] for v in r if v is not None)
     if "Регистратор" in head and "Себестоимость" in head and "Выручка" in head:
         return FileKind.SALES
-    if "GUID_Номенклатуры" in head and "Сумма без НДС" in head:
+    if "GUID_Номенклатуры" in head and ("Сумма без НДС" in head or "СуммаБезНДС" in head):
         return FileKind.INCOMES
     if "анализ взносов" in head.lower():
         return FileKind.ANALYSIS
@@ -183,9 +184,19 @@ def parse_sales(rows: list[tuple]) -> list[dict]:
 # Приходы
 
 
+OLD_BASE = "Старая база"
+# выгрузка из старой базы 1С: те же поля, другие заголовки
+INCOME_ALIASES = {
+    "ДатаПрихода": "Дата прихода", "НомерПрихода": "Номер прихода", "ХарактеристикаНоменклатуры": "Характеристика",
+    "СуммаБезНДС": "Сумма без НДС", "СуммаПошлины": "Сумма пошлины", "ПриобретениеТоваровВидПоступления": "Операция",
+}
+
+
 def parse_incomes(rows: list[tuple]) -> list[dict]:
     hi = next(i for i, r in enumerate(rows) if "GUID_Номенклатуры" in [_s(v) for v in r])
     h = _shifted(_header_index(rows[hi]), rows[hi + 1:hi + 300])
+    old_base = "СуммаБезНДС" in h
+    h = {INCOME_ALIASES.get(k, k): v for k, v in h.items()}
 
     def g(r, name):
         i = h.get(name)
@@ -196,6 +207,8 @@ def parse_incomes(rows: list[tuple]) -> list[dict]:
         d = _d(g(r, "Дата прихода"))
         if not d:
             continue
+        if old_base and not _f(g(r, "Сумма без НДС")):
+            continue                            # в старой базе — строки без суммы (пересортица, ввод остатков)
         out.append({
             "date": d,
             "number": _s(g(r, "Номер прихода"))[:50],
@@ -208,9 +221,9 @@ def parse_incomes(rows: list[tuple]) -> list[dict]:
             "warehouse": _s(g(r, "Склад"))[:200],
             "qty": _f(g(r, "Приход")),
             "amount_net": _f(g(r, "Сумма без НДС")),
-            "vat_customs": _f(g(r, "НДС из ГТД")),
+            "vat_customs": 0.0 if old_base else _f(g(r, "НДС из ГТД")),
             "duty": _f(g(r, "Сумма пошлины")),
-            "operation": _s(g(r, "Операция"))[:100],
+            "operation": ((OLD_BASE + ": " if old_base else "") + _s(g(r, "Операция")))[:100],
         })
     return out
 
@@ -452,7 +465,13 @@ def load_file(path: Path, log=print, force: bool = False) -> ImportedFile | None
             return None
         lo, hi = min(r["date"] for r in data), max(r["date"] for r in data)
         model = SaleLine if kind == FileKind.SALES else IncomeLine
-        replaced = model.objects.filter(date__gte=lo, date__lte=hi).exclude(file=f).delete()[0]
+        same = model.objects.filter(date__gte=lo, date__lte=hi).exclude(file=f)
+        if kind == FileKind.INCOMES:
+            # старая и новая база 1С пересекаются по датам — заменяем только приходы своей базы
+            old_base = data[0]["operation"].startswith(OLD_BASE)
+            mine = Q(operation__startswith=OLD_BASE)
+            same = same.filter(mine) if old_base else same.exclude(mine)
+        replaced = same.delete()[0]
         model.objects.bulk_create([model(file=f, **r) for r in data], batch_size=2000)
         f.date_from, f.date_to, f.rows = lo, hi, len(data)
         f.save()

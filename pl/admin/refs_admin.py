@@ -132,13 +132,13 @@ class DepartmentAdmin(RebuildMixin, AppModelAdmin):
             "departments": list(Department.objects.filter(is_active=True).values_list("pk", "name")),
             "unknown": sum(1 for r in rows if not r["dept"]),
         })
-    list_display = ("swatch", "name", "city", "color", "aliases_list", "match_in_text", "is_store", "area", "lease_end", "alloc_out", "alloc_base", "sort",
+    list_display = ("swatch", "name", "city", "color", "aliases_list", "match_in_text", "is_store", "area", "lease_end", "closed_on", "alloc_out", "alloc_base", "sort",
                     "employees_n", "is_active")
     list_display_links = ("name",)
-    list_editable = ("city", "color", "match_in_text", "is_store", "area", "lease_end", "alloc_out", "alloc_base", "sort", "is_active")
+    list_editable = ("city", "color", "match_in_text", "is_store", "area", "lease_end", "closed_on", "alloc_out", "alloc_base", "sort", "is_active")
     list_filter = (("city", RelatedDropdownFilter), "is_store", "is_active")
     search_fields = ("name", "aliases", "city__name")
-    fields = ("name", "city", "color", "aliases", "match_in_text", ("is_store", "area"), "lease_end", ("alloc_out", "alloc_base"),
+    fields = ("name", "city", "color", "aliases", "match_in_text", ("is_store", "area"), ("lease_end", "closed_on"), ("alloc_out", "alloc_base"),
               "sort", "is_active")
 
     def formfield_for_dbfield(self, db_field, request, **kwargs):
@@ -175,7 +175,7 @@ class PLSettingsAdmin(RebuildMixin, AppModelAdmin):
     """Одна запись: из списка сразу в карточку."""
 
     actions_list = ["rebuild_pl"]
-    fields = ("cost_source", "cost_method", "alloc_base", "unalloc_to_common")
+    fields = ("cost_source", "cost_method", "alloc_base", "unalloc_to_common", "capex_small_limit")
 
     def has_add_permission(self, request):
         return False
@@ -743,6 +743,7 @@ class EstFilter(admin.SimpleListFilter):
             ("ratio", "Оценка по доле группы (нет прихода)"),
             ("1", "Оценка или не найдена"),
             ("none", "Не найдена"),
+            ("loss", "Продажи в убыток (себестоимость по приходу выше выручки)"),
         ]
 
     def queryset(self, request, queryset):
@@ -758,6 +759,10 @@ class EstFilter(admin.SimpleListFilter):
             return queryset.filter(goods).exclude(est_method="RECEIPT")
         if v == "none":
             return queryset.filter(goods, est_method="", cost_total=0)
+        if v == "loss":
+            from django.db.models import F
+
+            return queryset.filter(est_method="RECEIPT", qty__gt=0, rc_net__gt=F("revenue_net") - F("rc_duty"))
         return queryset
 
 
@@ -779,7 +784,7 @@ def _choices(field):
 
 @admin.register(SaleLine)
 class SaleLineAdmin(ReadOnly):
-    list_display = ("date", "doc_type", "department", "item", "qty", "rev", "rev_net", "rc", "est", "cost",
+    list_display = ("date", "doc_type", "department", "item", "qty", "rev", "rev_net", "rc", "margin", "est", "cost",
                     "est_note", "fee_cell")
     list_filter = (EstFilter, ("department", RelatedDropdownFilter), _choices("doc_type"), _choices("group"),
                    "is_service", "is_consignment", ("intermediary", RelatedDropdownFilter))
@@ -804,6 +809,13 @@ class SaleLineAdmin(ReadOnly):
         v = o.rc_net + o.rc_duty
         return money_cell(v) if v else ""
 
+    @admin.display(description="Маржа по приходу")
+    def margin(self, o):
+        c = o.rc_net + o.rc_duty
+        if not c or not o.revenue_net or o.qty <= 0:
+            return ""
+        return money_cell(o.revenue_net - c)
+
     @admin.display(description="Оценка по группе", ordering="cost_est")
     def est(self, o):
         return money_cell(o.cost_est) if o.cost_est else ""
@@ -816,6 +828,47 @@ class SaleLineAdmin(ReadOnly):
 @admin.register(IncomeLine)
 class IncomeLineAdmin(ReadOnly):
     list_display = ("date", "number", "supplier", "item", "warehouse", "qty", "amount", "duty_cell", "operation")
+    actions_list = ["check_link"]
+
+    @action(description="Проверка приходов", icon="rule", url_path="check-link")
+    def check_link(self, request):
+        from django.shortcuts import redirect
+        from django.urls import reverse
+
+        return redirect(reverse("admin:pl_incomeline_check"))
+
+    def get_urls(self):
+        from django.urls import path
+
+        return [path("check/", self.admin_site.admin_view(self.check_view), name="pl_incomeline_check"),
+                *super().get_urls()]
+
+    def check_view(self, request):
+        from django.template.response import TemplateResponse
+        from django.urls import reverse
+
+        from dashboard.admin.common import money
+
+        from ..services import income_check
+
+        show_old = request.GET.get("old") == "1"
+        res = income_check.check(old=show_old)
+        if request.GET.get("export") == "xlsx":
+            from core.reports.http import xlsx_response
+
+            return xlsx_response(income_check.workbook(res), "Проверка приходов")
+        for d in res["docs"]:
+            for k in ("amount", "amount_bad", "expected", "excess"):
+                d[k + "_v"] = money(d[k])
+            d["lines_url"] = reverse("admin:pl_incomeline_changelist") + "?q=" + d["number"]
+            for x in d["items"]:
+                x["amount_v"], x["unit_v"] = money(x["amount"]), money(x["unit"])
+                x["ref_v"] = money(x["ref"]) if x["ref"] else ""
+                x["ratio_v"] = f"×{x['ratio']:,.1f}".replace(",", " ") if x["ratio"] else ""
+        return TemplateResponse(request, "pl/income_check.html", {
+            **self.admin_site.each_context(request), "title": "Проверка приходов", "res": res,
+            "excess_v": money(res["excess"]), "amount_v": money(res["amount"]), "show_old": show_old, "limit_1c": income_check.LIMIT_1C, "limit_sale": income_check.LIMIT_SALE,
+        })
     list_filter = ("operation",)
     search_fields = ("item", "barcode", "supplier", "number")
     date_hierarchy = "date"

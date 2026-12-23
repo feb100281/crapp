@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from datetime import date
+from decimal import Decimal
 
 from django import forms
 from django.contrib import admin, messages
@@ -72,13 +73,98 @@ class PaymentInline(admin.TabularInline):
         return (obj.text or "")[:120]
 
 
+def _asset_state(obj) -> str:
+    today = date.today().replace(day=1)
+    closed = obj.department.closed_on if obj.department_id else None
+    if obj.disposed_on and obj.disposed_on.replace(day=1) <= today:
+        return "списан"
+    if closed and closed.replace(day=1) <= today and obj.start <= closed:
+        return "магазин закрыт"
+    if obj.start > today:
+        return "ещё не введён"
+    return "самортизирован" if obj.end() < today else "амортизируется"
+
+
+class AssetStateFilter(admin.SimpleListFilter):
+    title = "Статус"
+    parameter_name = "state"
+    CHOICES = (("амортизируется", "Амортизируется"), ("ещё не введён", "Ещё не введён"),
+               ("самортизирован", "Самортизирован"), ("магазин закрыт", "Магазин закрыт"), ("списан", "Списан"))
+
+    def lookups(self, request, model_admin):
+        return self.CHOICES
+
+    def queryset(self, request, queryset):
+        if not self.value():
+            return queryset
+        ids = [a.pk for a in queryset.select_related("department") if _asset_state(a) == self.value()]
+        return queryset.filter(pk__in=ids)
+
+
+def _asset_groups() -> list[tuple[str, list]]:
+    """Объекты реестра по подразделениям — для «Добавить к объекту»."""
+    out: dict[str, list] = {}
+    for a in Asset.objects.select_related("department").order_by("department__sort", "department__name", "-start"):
+        a.label = f"{a.name} · с {a.start:%m.%Y} · {money(a.amount)} ₽"
+        out.setdefault(a.department.name if a.department_id else "Общие расходы", []).append(a)
+    return list(out.items())
+
+
 @admin.register(Asset)
 class AssetAdmin(RebuildMixin, AppModelAdmin):
     form = AssetForm
     inlines = [PaymentInline]
     list_display = ("name", "department", "category", "start_display", "term_display", "amount_display",
                     "monthly_display", "book_display", "state_display")
-    list_filter = ("category", "department", "life_mode")
+    list_filter = (AssetStateFilter, "category", "department", "life_mode")
+    list_before_template = "pl/capex/registry_bar.html"
+    actions = ["merge_assets"]
+
+    @admin.action(description="Объединить отмеченные в один объект")
+    def merge_assets(self, request, queryset):
+        items = list(queryset.select_related("department"))
+        if len(items) < 2:
+            messages.warning(request, "Отметьте хотя бы два объекта")
+            return
+        if len({a.department_id for a in items}) > 1:
+            messages.warning(request, "Объединять можно только объекты одного подразделения")
+            return
+        # остаётся самый крупный: его название, срок и дата ввода
+        target = max(items, key=lambda a: float(a.amount or 0))
+        others = [a for a in items if a.pk != target.pk]
+        moved = AssetPayment.objects.filter(asset__in=others).update(asset=target)
+        manual = sum(float(a.amount or 0) for a in others if a.amount_manual)
+        if target.amount_manual or manual:
+            target.amount = Decimal(str(round(float(target.amount or 0) + sum(float(a.amount or 0) for a in others), 2)))
+            target.amount_manual = True
+        else:
+            target.recalc_amount()
+        notes = [target.note] + [f"объединён с «{a.name}» (ввод {a.start:%m.%Y})" for a in others]
+        target.note = "; ".join(n for n in notes if n)[:300]
+        target.save()
+        for a in others:
+            a.delete()
+        messages.success(request, format_html(
+            "Объединено в «{}»: платежей перенесено {}, стоимость {} ₽, ввод {}. Проверьте дату ввода и срок, "
+            "затем нажмите «Пересчитать P&amp;L».", target.name, moved, money(target.amount), f"{target.start:%m.%Y}"))
+    list_filter_sheet = True                # фильтры — в панели сверху, боковую не показываем
+
+    def changelist_view(self, request, extra_context=None):
+        resp = super().changelist_view(request, extra_context)
+        cl = getattr(resp, "context_data", {}).get("cl") if hasattr(resp, "context_data") else None
+        if cl is not None:
+            qs = list(cl.queryset.select_related("department"))
+            today = date.today()
+            resp.context_data.update({
+                "reg_depts": Department.objects.filter(assets__isnull=False).distinct().order_by("sort", "name"),
+                "reg_cats": AssetCategory.choices,
+                "reg_states": AssetStateFilter.CHOICES,
+                "reg_n": len(qs),
+                "reg_cost": money(sum(float(a.amount or 0) for a in qs)),
+                "reg_book": money(sum(a.book_value(today) for a in qs)),
+                "reg_month": money(sum(a.schedule().get(today.replace(day=1), 0.0) for a in qs)),
+            })
+        return resp
     search_fields = ("name", "note", "payments__cp_name")
     actions_list = ["inbox_link", "statement_link", "payback_link", "rebuild_pl"]
     fieldsets = (
@@ -128,14 +214,9 @@ class AssetAdmin(RebuildMixin, AppModelAdmin):
         return money_cell(obj.book_value(date.today()))
 
     @display(description="Статус", label={"амортизируется": "info", "самортизирован": "success", "списан": "gray",
-                                          "ещё не введён": "warning"})
+                                          "магазин закрыт": "danger", "ещё не введён": "warning"})
     def state_display(self, obj):
-        today = date.today().replace(day=1)
-        if obj.disposed_on and obj.disposed_on.replace(day=1) <= today:
-            return "списан"
-        if obj.start > today:
-            return "ещё не введён"
-        return "самортизирован" if obj.end() < today else "амортизируется"
+        return _asset_state(obj)
 
     @display(description="График по годам")
     def schedule_display(self, obj):
@@ -173,38 +254,104 @@ class AssetAdmin(RebuildMixin, AppModelAdmin):
             if not self.has_change_permission(request):
                 raise PermissionDenied
             return self._inbox_post(request)
-        n = capex.sync_payments()
-        if n:
-            messages.info(request, f"Из ДДС подтянуто новых платежей: {n}")
+        st = capex.sync_payments()
+        if st["new"]:
+            messages.info(request, f"Из ДДС подтянуто новых платежей: {st['new']}")
+        if st["assets"]:                          # перенос на другую статью затронул объекты — нужен пересчёт P&L
+            messages.warning(request, "Платежи перенесены в ДДС на другие статьи, стоимость объектов пересчитана: "
+                             + ", ".join(st["assets"][:5]) + " — нажмите «Пересчитать P&L»")
         groups = capex.suggestions()
+        small_limit, small = self._small_payments()
+        small_ids = {x.pk for x in small}
+        for g in groups:
+            for x in g["items"]:
+                x.small = x.pk in small_ids
+                x.src_url = (reverse("admin:treasury_bsline_change", args=[int(x.key[2:])])
+                             if x.key.startswith("B:") and x.key[2:].isdigit() else "")
+            g["has_small"] = any(x.small for x in g["items"])
+        existing = {}                            # подразделение × категория → последний объект
+        for a in Asset.objects.select_related("department").order_by("start"):
+            existing[(a.department.name if a.department_id else "", a.category)] = a
         for g in groups:
             g["cat"] = category_for(g["cf_name"])
+            g["match"] = existing.get((g["dept"] or "", g["cat"]))
             g["life"] = DEFAULT_LIFE.get(g["cat"], 36)
             g["start"] = g["last"].replace(day=1)
             g["name"] = f"{g['cf_name']}" + (f" · {g['dept']}" if g["dept"] else "")
             g["net_v"], g["gross_v"] = money(g["net"]), money(g["gross"])
             for p in g["items"]:
                 p.gross_v = money(p.gross)
+            g["q"] = " ".join([g["cp"] or "", g["cf_name"] or "", g["dept"] or ""] +
+                              [p.text or "" for p in g["items"]]).lower()
         return TemplateResponse(request, "pl/capex/inbox.html", {
             **self.admin_site.each_context(request), "title": "Капвложения: разбор платежей", "opts": self.model._meta,
             "groups": groups, "categories": AssetCategory.choices,
             "life_of": __import__("json").dumps({str(k): v for k, v in DEFAULT_LIFE.items()}),
             "depts": list(Department.objects.exclude(name=COMMON).order_by("sort", "name").values_list("name", flat=True)),
-            "assets": Asset.objects.order_by("-start")[:300],
+            "asset_groups": _asset_groups(),
+            "f_depts": sorted({g["dept"] for g in groups if g["dept"]}),
+            "f_cfs": sorted({g["cf_name"] for g in groups if g["cf_name"]}),
             "registry_url": reverse("admin:pl_asset_changelist"),
             "rebuild_url": reverse("admin:pl_asset_rebuild_pl"),
             "ignored": AssetPayment.objects.filter(ignored=True).count(),
+            "small_limit": money(small_limit) if small_limit else "",
+
             "total": money(sum(g["net"] for g in groups)),
         })
 
+    def _small_payments(self):
+        from ..models import PLSettings
+
+        limit = float(PLSettings.get().capex_small_limit or 0)
+        if limit <= 0:
+            return limit, []
+        return limit, list(AssetPayment.objects.filter(asset__isnull=True, ignored=False, net__lt=limit, net__gt=0))
+
+    def _write_off_small(self, request, pays):
+        """Отмеченные платежи — сразу в P&L: объект «Мелкое оборудование» на подразделение и год, срок 1 месяц."""
+        from ..models import PLSettings
+
+        limit = float(PLSettings.get().capex_small_limit or 0)
+        depts = {d.name: d for d in Department.objects.all()}
+        buckets = defaultdict(list)
+        for x in pays:                          # один объект на подразделение и год
+            buckets[(x.dept_guess or "", x.date.year)].append(x)
+        made = 0
+        for (dept, year), items in buckets.items():
+            d = depts.get(dept)
+            # срок 1 месяц: каждая оплата списывается в месяце оплаты
+            a, created = Asset.objects.get_or_create(
+                name=f"Мелкое оборудование · {dept or 'Общие расходы'} · {year}"[:200], department=d,
+                defaults={"category": AssetCategory.OTHER, "start": date(year, 1, 1), "life_mode": LifeMode.MONTHS,
+                          "life_months": 1, "note": "мелкие покупки — в P&L в месяце оплаты"})
+            made += created
+            AssetPayment.objects.filter(pk__in=[x.pk for x in items]).update(asset=a)
+            a.recalc_amount()
+            a.save(update_fields=["amount"])
+        messages.success(request, format_html(
+            "Списано сразу: {} платежей на {} ₽ без НДС, новых объектов «Мелкое оборудование»: {}. Нажмите «Пересчитать P&amp;L».",
+            len(pays), money(sum(x.net for x in pays)), made))
+        return redirect(reverse("admin:pl_asset_inbox"))
+
     def _inbox_post(self, request):
         p = request.POST
+        if p.get("what") == "rebuild_cf":
+            from treasury.services.cash_reports import build as build_cash_reports
+
+            st = build_cash_reports(log=lambda *_: None)
+            if st.get("skipped"):
+                messages.warning(request, "ДДС не пересчитан: нет курсов ЦБ")
+            else:
+                messages.success(request, "ДДС пересчитан — список обновлён")
+            return redirect(reverse("admin:pl_asset_inbox"))
         ids = [int(x) for x in p.getlist("ids") for x in x.split(",") if x.strip().isdigit()]
         pays = AssetPayment.objects.filter(pk__in=ids, asset__isnull=True)
         if not pays.exists():
             messages.warning(request, "Отметьте платежи")
             return redirect(reverse("admin:pl_asset_inbox"))
         what = p.get("what")
+        if what == "small":
+            return self._write_off_small(request, list(pays))
         if what == "ignore":
             n = pays.update(ignored=True)
             messages.info(request, f"Отмечено «не капвложение»: {n}")

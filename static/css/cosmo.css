@@ -849,3 +849,31 @@ td.pk-pf-good { background: #1a7a5e0d; }
 @media (max-width: 1300px) { .cx-hero:has(.cx-hero-side) { grid-template-columns: 1fr; } }
 .cx-hero:has(.cx-hero-side) .cx-hero-mark { display: none; }
 .cx-pulse-checks { gap: 6px; }
+.pk-cx-filter { padding: 12px 18px; display: grid; grid-template-columns: 2fr 1.2fr 1.4fr auto; gap: 10px; align-items: end; }
+.pk-cx-fgo { display: flex; gap: 8px; align-items: center; padding-bottom: 2px; white-space: nowrap; }
+@media (max-width: 1100px) { .pk-cx-filter { grid-template-columns: 1fr 1fr; } }
+[x-cloak] { display: none !important; }
+.pk-reg-bar { grid-template-columns: 1.3fr 1.3fr 1.1fr auto; margin-bottom: 14px; }
+.pk-reg-sum { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 22px; padding-top: 10px; border-top: 1px solid #eef2f5; font-size: 13px; color: #6b7280; }
+.pk-reg-sum b { color: #0B1F6A; font-weight: 600; }
+.pk-cx-dept { display: flex; flex-direction: column; gap: 2px; }
+.pk-cx-match { font-style: normal; font-size: 11.5px; color: #102EA0; background: #eef2ff; padding: 1px 6px; align-self: flex-start; }
+.pk-cx-items .pk-cx-pay { grid-template-columns: 18px 80px 1fr 100px; align-items: center; }
+.pk-cx-items .pk-cx-hint { display: block; font-size: 11px; color: #6b7280; border: 0; padding: 4px 0 2px; }
+.pk-cx-small { font-style: normal; font-size: 10.5px; color: #8a6d1f; background: #fbf3dc; padding: 0 5px; margin-right: 4px; }
+.pk-cx-filter { grid-template-columns: 2fr 1.2fr 1.4fr; }
+.pk-cx-onlysmall { grid-column: 1 / 2; white-space: nowrap; }
+.pk-cx-filter .pk-cx-fgo { grid-column: 2 / -1; justify-self: end; }
+.pk-reg-bar { grid-template-columns: 1.3fr 1.3fr 1.1fr auto; }
+.pk-reg-bar .pk-cx-fgo { grid-column: auto; }
+.pk-cx-src { color: var(--color-pk-blue); white-space: nowrap; margin-left: 4px; text-decoration: underline; }
+.pk-ic .pk-ic-doc { cursor: pointer; }
+.pk-ic .pk-ic-doc:hover th, .pk-ic .pk-ic-doc:hover td { background: #f6f8fb; }
+.pk-ic-chev { font-size: 18px; vertical-align: -4px; margin-right: 2px; color: #9ca3af; transition: transform .15s; }
+.pk-ic-chev.pk-ic-open { transform: rotate(90deg); }
+.pk-ic .pk-ic-line td { font-size: 12.5px; background: #fbfcfd; }
+.pk-ic .pk-ic-item { padding-left: 34px !important; white-space: normal; max-width: 520px; }
+.pk-ic-st { font-size: 11px; padding: 1px 6px; background: #eef1f4; color: #4b5563; white-space: nowrap; }
+.pk-ic-bad .pk-ic-st { background: #fbe9e7; color: #a53b2a; }
+.pk-ic-bad td { color: #7a2d20; }
+.pk-ic-unk .pk-ic-st { background: #fdf3de; color: #8a6100; }

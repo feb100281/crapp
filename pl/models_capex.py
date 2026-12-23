@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import date
+from collections import defaultdict
 from decimal import Decimal
 
 from django.db import models
@@ -26,13 +27,13 @@ DEFAULT_LIFE = {
 }
 
 # статья ДДС → категория (по ключевым словам названия, чтобы не зависеть от кодов)
-CF_HINTS = [
-    ("ремонт", AssetCategory.FIT_OUT), ("обустрой", AssetCategory.FIT_OUT), ("смр", AssetCategory.FIT_OUT),
-    ("мебел", AssetCategory.FURNITURE), ("оборудован", AssetCategory.FURNITURE),
-    ("компьют", AssetCategory.IT), ("техник", AssetCategory.IT),
-    ("транспорт", AssetCategory.VEHICLE), ("автомоб", AssetCategory.VEHICLE),
+CF_HINTS = [   # сначала узкие слова: «электрооборудование» не должно уйти в «оборудование»
+    ("освещ", AssetCategory.LIGHT), ("электро", AssetCategory.LIGHT), ("светил", AssetCategory.LIGHT),
     ("вывеск", AssetCategory.SIGN), ("рекла", AssetCategory.SIGN),
-    ("освещ", AssetCategory.LIGHT), ("электро", AssetCategory.LIGHT),
+    ("компьют", AssetCategory.IT), ("оргтехн", AssetCategory.IT),
+    ("транспорт", AssetCategory.VEHICLE), ("автомоб", AssetCategory.VEHICLE),
+    ("ремонт", AssetCategory.FIT_OUT), ("обустрой", AssetCategory.FIT_OUT), ("смр", AssetCategory.FIT_OUT),
+    ("мебел", AssetCategory.FURNITURE), ("оборудован", AssetCategory.FURNITURE), ("техник", AssetCategory.IT),
 ]
 
 
@@ -100,24 +101,36 @@ class Asset(models.Model):
     def end(self) -> date:
         return _add(_month(self.start), self.term() - 1)
 
+    def _pieces(self) -> list[tuple[date, float]]:
+        """Части стоимости по месяцу начала списания. Оплата после ввода — с месяца оплаты на остаток срока."""
+        begin = _month(self.start)
+        if self.pk and not self.amount_manual:
+            parts = defaultdict(float)
+            for d, net in self.payments.values_list("date", "net"):
+                parts[max(begin, _month(d))] += float(net or 0)
+            if parts:
+                return sorted(parts.items())
+        return [(begin, float(self.amount or 0))]
+
     def schedule(self) -> dict[date, float]:
         """Месяц → амортизация, ₽ (положительное число)."""
-        total = float(self.amount or 0)
-        n = self.term()
-        if total <= 0:
-            return {}
-        per = total / n
-        out, d = {}, _month(self.start)
-        stop = _month(self.disposed_on) if self.disposed_on else None
-        done = 0.0
-        for i in range(n):
-            if stop and d >= stop:
-                out[stop] = out.get(stop, 0.0) + round(total - done, 2)       # остаток — в месяц списания
-                return out
-            out[d] = per
-            done += per
-            d = _add(d, 1)
-        return out
+        begin, last = _month(self.start), self.end()
+        stops = [x for x in (self.disposed_on, self.department.closed_on if self.department_id else None) if x]
+        stop = max(_month(min(stops)), begin) if stops else None       # списание или закрытие магазина
+        out: dict[date, float] = {}
+        for first, total in self._pieces():
+            if total <= 0:
+                continue
+            n = max(months_between(first, last), 1) if first <= last else 1   # после конца срока — сразу
+            per, d, done = total / n, first, 0.0
+            for _ in range(n):
+                if stop and d >= stop:
+                    out[stop] = out.get(stop, 0.0) + round(total - done, 2)   # остаток — в месяц списания
+                    break
+                out[d] = out.get(d, 0.0) + per
+                done += per
+                d = _add(d, 1)
+        return dict(sorted(out.items()))
 
     def accumulated(self, on: date) -> float:
         return sum(v for k, v in self.schedule().items() if k <= _month(on))
@@ -125,7 +138,12 @@ class Asset(models.Model):
     def book_value(self, on: date) -> float:
         return float(self.amount or 0) - self.accumulated(on)
 
-    def monthly(self) -> float:
+    def monthly(self, on: date | None = None) -> float:
+        """Сумма амортизации за месяц (по умолчанию — текущий)."""
+        on = _month(on or date.today())
+        sch = self.schedule()
+        if on in sch:
+            return sch[on]
         n = self.term()
         return float(self.amount or 0) / n if n else 0.0
 

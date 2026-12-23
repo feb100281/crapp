@@ -215,6 +215,15 @@ def payroll_depts_hint(request) -> None:
         ))
 
 
+def _asset_url(name: str | None) -> str:
+    if not name:
+        return ""
+    from ..models_capex import Asset
+
+    a = Asset.objects.filter(name=name).only("pk").first()
+    return reverse("admin:pl_asset_change", args=[a.pk]) if a else ""
+
+
 @admin.register(PLLine)
 class PLReportAdmin(DashboardAdmin):
     """Вместо списка строк — отчёт о прибылях и убытках."""
@@ -630,7 +639,7 @@ class PLReportAdmin(DashboardAdmin):
                     add("sub", aname, by_acc[acode], code=f"{acode[:4]}.{int(acode[4:])}", parent=gid,
                         drill={"acc": acode}, pv=p_acc.get(acode, vec()))
                 for aname, values in sorted(assets.items(), key=lambda x: sum(x[1])):
-                    add("sub", aname, values, parent=gid)
+                    add("sub", aname, values, parent=gid, drill={"grp": gcode, "ref": aname})
 
         self._store_metrics(table, data, index, n, mode, scope_q, revenue, by_group,
                             [sum(by_section.get(x, vec())[i] for x in TOTALS["GROSS"]) for i in range(n)], cols)
@@ -742,10 +751,16 @@ class PLReportAdmin(DashboardAdmin):
             qs = qs.filter(group_code=g["grp"])
         if g.get("acc"):
             qs = qs.filter(account_code=g["acc"])
+        if g.get("ref"):                         # амортизация одного объекта реестра
+            qs = qs.filter(ref=g["ref"])
 
         title = "Строки P&L"
         first = qs.order_by().first()
-        if first and g.get("acc"):
+        if first and g.get("ref"):
+            title = f"{first.group_name} · {g['ref']}"
+        if g.get("ref"):
+            pass
+        elif first and g.get("acc"):
             title = f"{first.group_name} · {first.account_name}"
         elif first and g.get("grp"):
             title = first.group_name
@@ -791,6 +806,7 @@ class PLReportAdmin(DashboardAdmin):
             "cp_url": here(cpk=None, v="cp"),
             "dept_url": here(cpk=None, v="dept"),
             "back_url": here(cpk=None, v="cp") if cp_key else "",
+            "asset_url": _asset_url(g.get("ref")),
             "all_depts_url": here(dept=None, city=None) if (g.get("dept") or g.get("city")) else "",
             "xlsx_url": here(export="xlsx"),
             "title": title,

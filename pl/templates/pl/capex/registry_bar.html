@@ -1,0 +1,27 @@
+<form method="get" class="pk-card pk-cx-filter pk-reg-bar" onsubmit="this.querySelectorAll('select,input').forEach((el) => { if (!el.value) el.disabled = true; })">
+    {% if request.GET.q %}<input type="hidden" name="q" value="{{ request.GET.q }}">{% endif %}
+    <label class="pk-bd-f"><span>Подразделение</span>
+        <select class="pk-select" name="department__id__exact" onchange="this.form.requestSubmit()">
+            <option value="">все</option>
+            {% for d in reg_depts %}<option value="{{ d.pk }}" {% if request.GET.department__id__exact == d.pk|stringformat:"s" %}selected{% endif %}>{{ d.name }}{% if d.closed_on %} · закрыт{% endif %}</option>{% endfor %}
+        </select></label>
+    <label class="pk-bd-f"><span>Категория</span>
+        <select class="pk-select" name="category__exact" onchange="this.form.requestSubmit()">
+            <option value="">все</option>
+            {% for c, l in reg_cats %}<option value="{{ c }}" {% if request.GET.category__exact == c %}selected{% endif %}>{{ l }}</option>{% endfor %}
+        </select></label>
+    <label class="pk-bd-f"><span>Статус</span>
+        <select class="pk-select" name="state" onchange="this.form.requestSubmit()">
+            <option value="">все</option>
+            {% for c, l in reg_states %}<option value="{{ c }}" {% if request.GET.state == c %}selected{% endif %}>{{ l }}</option>{% endfor %}
+        </select></label>
+    <div class="pk-cx-fgo">
+        {% if request.GET %}<a class="pk-btn" href="?">Сбросить</a>{% endif %}
+    </div>
+    <div class="pk-reg-sum">
+        <span>Объектов: <b>{{ reg_n }}</b></span>
+        <span>Стоимость без НДС: <b>{{ reg_cost }}</b></span>
+        <span>Остаток к списанию: <b>{{ reg_book }}</b></span>
+        <span>Амортизация в этом месяце: <b>{{ reg_month }}</b></span>
+    </div>
+</form>

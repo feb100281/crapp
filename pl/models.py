@@ -101,6 +101,9 @@ class Department(models.Model):
     is_active = models.BooleanField(default=True, verbose_name="Активно")
     lease_end = models.DateField(null=True, blank=True, verbose_name="Аренда до",
                                  help_text="Окончание договора аренды: до этой даты амортизируется ремонт помещения")
+    closed_on = models.DateField(null=True, blank=True, verbose_name="Закрыт (последний месяц)",
+                                 help_text="Последний месяц работы магазина. Несписанный остаток капвложений "
+                                           "списывается в этом месяце.")
 
     class Meta:
         verbose_name = "Подразделение"
@@ -153,6 +156,11 @@ class PLSettings(models.Model):
         default=True, verbose_name="«Не распределено» распределять как общие расходы",
         help_text="В режиме «До распределения» строка «Не распределено» остаётся видна — как список, "
                   "что привязать к магазину; в режиме «После» она делится по тем же правилам, что «Общие расходы»",
+    )
+    capex_small_limit = models.DecimalField(
+        max_digits=12, decimal_places=2, default=40000, verbose_name="Капвложения: мелкие — до, ₽ без НДС",
+        help_text="Платёж меньше этой суммы в «Разборе платежей» можно одной кнопкой списать в P&L сразу "
+                  "(объект со сроком 1 месяц). 0 — не предлагать",
     )
 
     class Meta:
