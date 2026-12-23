@@ -9,6 +9,7 @@
         </div>
         <div class="pk-export-bar">
             <a href="{{ rebuild_url }}" class="pk-btn pk-btn-primary" title="Амортизация объектов попадёт в P&amp;L"><span class="material-symbols-outlined">refresh</span>Пересчитать P&amp;L</a>
+            <a href="?export=xlsx" class="pk-btn pk-btn-excel" title="Таблица для коллег: что это и какое подразделение"><span class="material-symbols-outlined">table_view</span>Excel для заполнения</a>
             <form method="post" style="display:contents">{% csrf_token %}<input type="hidden" name="what" value="rebuild_cf">
                 <button class="pk-btn" title="После смены статьи в выписке — пересобрать ДДС и обновить этот список"><span class="material-symbols-outlined">table_chart</span>Пересчитать ДДС</button></form>
             <a href="{{ registry_url }}" class="pk-btn"><span class="material-symbols-outlined">inventory_2</span>Реестр</a>

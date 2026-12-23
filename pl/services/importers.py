@@ -123,10 +123,18 @@ def _shifted(h: dict[str, int], sample: list[tuple]) -> dict[str, int]:
 # Продажи
 
 
+DOC_KINDS = sorted(["Реализация товаров и услуг", "Возврат товаров от клиента", "Отчет о розничных продажах",
+                    "Отчет о розничных возвратах", "Отчет комиссионера (агента) о продажах",
+                    "Корректировка реализации", "Сторно"], key=len, reverse=True)
+
+
 def parse_sales(rows: list[tuple]) -> list[dict]:
     hi = next(i for i, r in enumerate(rows) if "Регистратор" in [_s(v) for v in r])
     h = _header_index(rows[hi])
-    sub = _header_index(rows[hi + 1])           # Всего / Стоимость закупки / Доп. / Расходы на продажу
+    sub = _header_index(rows[hi + 1]) if hi + 1 < len(rows) else {}
+    two_rows = "Всего" in sub or "Стоимость закупки" in sub   # 1С: вторая строка шапки у себестоимости
+    if not two_rows:
+        sub = {}
 
     def col(name):
         return h.get(name)
@@ -143,18 +151,19 @@ def parse_sales(rows: list[tuple]) -> list[dict]:
         return r[i] if i is not None and i < len(r) else None
 
     out = []
-    for r in rows[hi + 2:]:
+    for r in rows[hi + (2 if two_rows else 1):]:
         doc = _s(g(r, col("Регистратор")))
         if not doc or doc.startswith("Итого"):
             continue
         d = _d(g(r, col("Дата документа"))) or _d(doc)
         if not d:
             continue
-        m = re.match(r"(.+?)\s+[A-ZА-ЯЁ]{2,6}-\d", doc)
+        m = re.match(r"(.+?)\s+[A-ZА-ЯЁ]{2,6}-\d", doc) or re.match(r"(.+?)\s+\S*\d\S*\s+от\s", doc)
+        kind = next((k for k in DOC_KINDS if doc.startswith(k)), None)   # выгрузки без номера 1С
         out.append({
             "date": d,
             "doc": doc[:300],
-            "doc_type": (m[1] if m else doc.split(" от ")[0])[:60],
+            "doc_type": (kind or (m[1] if m else doc.split(" от ")[0]))[:60],
             "order": _s(g(r, col("Номер Заказа клиента")))[:50],
             "manager": _s(g(r, col("Менеджер")))[:200],
             "department_1c": _s(g(r, col("Подразделение")))[:200],

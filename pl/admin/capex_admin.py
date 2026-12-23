@@ -255,6 +255,10 @@ class AssetAdmin(RebuildMixin, AppModelAdmin):
                 raise PermissionDenied
             return self._inbox_post(request)
         st = capex.sync_payments()
+        if request.GET.get("export") == "xlsx":
+            from core.reports.http import xlsx_response
+
+            return xlsx_response(capex.inbox_book(), "Разбор капвложений")
         if st["new"]:
             messages.info(request, f"Из ДДС подтянуто новых платежей: {st['new']}")
         if st["assets"]:                          # перенос на другую статью затронул объекты — нужен пересчёт P&L

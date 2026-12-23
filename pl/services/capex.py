@@ -266,3 +266,61 @@ def dept_card(dept: str, alloc: bool = True) -> dict:
                      "depr": m["depr"], "after": ebitda + m["depr"]})
     assets = list(Asset.objects.filter(department__name=dept).order_by("start"))
     return {"rows": rows, "assets": assets, "first": first}
+
+
+def inbox_book() -> bytes:
+    """Неразобранные платежи — таблица для коллег: что это и какое подразделение."""
+    from openpyxl.worksheet.datavalidation import DataValidation
+
+    from core.reports.xlsx import Book, Col, Row
+
+    pays = list(AssetPayment.objects.filter(asset__isnull=True, ignored=False).order_by("cp_name", "date"))
+    depts = list(Department.objects.filter(is_active=True).exclude(name=COMMON).order_by("sort", "name")
+                 .values_list("name", flat=True))
+    book = Book("Разбор капвложений", subtitle="Платежи по инвестиционным статьям ДДС",
+                params="₽ · заполните колонки справа")
+    book.kpi("Платежей", len(pays), "не разобрано", fmt="0")
+    book.kpi("Сумма без НДС", sum(float(p.net) for p in pays), "")
+
+    note = [
+        ("Что это", "Платежи, которые в ДДС отнесены к инвестиционной деятельности: ремонт, мебель, оборудование, "
+                    "вывески и т.п. Их нужно разнести по объектам — тогда они спишутся в P&L равными частями."),
+        ("Что заполнить", "На листе «Платежи» — колонки справа (выделены цветом):\n"
+                          "• Что это — объект: «Ремонт шоурума», «Кофемашина», «Вывеска»…\n"
+                          "• Подразделение — выберите из списка; если касается всей компании — «Общие расходы».\n"
+                          "• Срок, мес — сколько примерно прослужит (ремонт — на срок аренды, мебель 36–60, техника 24–36).\n"
+                          "• Не капвложение — поставьте «да», если это обычный расход, а не вложение.\n"
+                          "• Комментарий — всё, что поможет."),
+        ("Подсказка", "«Подразделение (найдено)» — что программа нашла в назначении платежа. Если верно, можно оставить пустым."),
+    ]
+    book.sheet("Записка", "Как заполнить").table(
+        [Col("Раздел", width=20), Col("Пояснение", width=110, wrap=True)], [Row([a, b]) for a, b in note])
+
+    sheet = book.sheet("Платежи", "Неразобранные платежи", description="Заполните колонки справа")
+    last = sheet.table(
+        [Col("Дата", kind="date", width=11), Col("Контрагент", width=30, wrap=True), Col("ИНН", width=13),
+         Col("Статья ДДС", width=26, wrap=True), Col("Назначение платежа", width=60, wrap=True),
+         Col("Сумма с НДС", kind="money", width=13), Col("Без НДС", kind="money", width=13),
+         Col("Подразделение (найдено)", width=18),
+         Col("Что это (объект)", width=28, total=True), Col("Подразделение", width=20, total=True),
+         Col("Срок, мес", kind="int", width=9, total=True), Col("Не капвложение", width=12, total=True),
+         Col("Комментарий", width=30, total=True)],
+        [Row([p.date, p.cp_name, p.inn, p.cf_name, p.text, float(p.gross), float(p.net), p.dept_guess,
+              None, None, None, None, None]) for p in pays],
+        total=Row([None, "ИТОГО", "", "", "", sum(float(p.gross) for p in pays),
+                   sum(float(p.net) for p in pays), "", None, None, None, None, None]),
+        freeze_cols=2, autofilter=True)
+    ws = sheet.ws
+    first = 7                                   # шапка листа + строка заголовков таблицы
+    end = max(first, last - 1)
+    lists = book.wb.create_sheet("Списки")
+    for i, name in enumerate(["Общие расходы"] + [d for d in depts if d != "Общие расходы"], 1):
+        lists.cell(i, 1, name)
+    lists.sheet_state = "hidden"
+    dv = DataValidation(type="list", formula1=f"=Списки!$A$1:$A${len(depts) + 1}", allow_blank=True)
+    dv.add(f"J{first}:J{end}")
+    yes = DataValidation(type="list", formula1='"да"', allow_blank=True)
+    yes.add(f"L{first}:L{end}")
+    ws.add_data_validation(dv)
+    ws.add_data_validation(yes)
+    return book.save()

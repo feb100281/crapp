@@ -124,8 +124,6 @@ def _month_flags(year: int | None) -> dict:
     import calendar
     from datetime import date
 
-    from dashboard.models import CashFlow
-
     qs = PLLine.objects.all() if year is None else PLLine.objects.filter(year=year)
     months = sorted(set(qs.order_by().values_list("year", "month").distinct()))
     if not months:
@@ -143,8 +141,10 @@ def _month_flags(year: int | None) -> dict:
         if src == PLSource.EST:
             est[(y, m)] += v or 0
     try:
-        cash_to = CashFlow.objects.filter(bank_name="Касса").order_by("-date").values_list("date", flat=True).first()
-    except Exception:  # noqa: BLE001 — витрина ДДС ещё не собрана
+        from treasury.services.cash_month_report import loaded_to
+
+        cash_to = loaded_to()            # по карточке 50; в ДДС у кассы есть и зеркальные строки из банка
+    except Exception:  # noqa: BLE001
         cash_to = None
     today = date.today()
 
