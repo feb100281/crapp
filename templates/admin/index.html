@@ -103,7 +103,7 @@
     {% if pulse and pulse_full %}
     <div class="cx-heading">
         <span class="material-symbols-outlined">ecg_heart</span>{{ pulse_title }}
-        <span class="cx-heading-note">данные на {{ pulse.on|date:"d.m.Y" }}{% if pulse.budget %} · бюджет {{ pulse.budget }}{% endif %} · видно только вам</span>
+        <span class="cx-heading-note">данные на {{ pulse.on|date:"d.m.Y" }}{% if pulse.budget %} · бюджет {{ pulse.budget }}{% endif %}{% if owner %} · видно только вам{% endif %}</span>
     </div>
     <div class="cx-pulse">
         <div class="cx-pulse-kpis">
@@ -136,6 +136,7 @@
     {% endif %}
 
     {# ---------------- сводка ---------------- #}
+    {% if owner %}
     {% if kpi_count %}
     <div class="cx-heading">
         <span class="material-symbols-outlined">monitoring</span>Сводка
@@ -264,6 +265,7 @@
             {% endfor %}
         </div>
     </div>
+    {% endif %}
 
 </div>
 <script>
