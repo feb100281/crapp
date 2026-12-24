@@ -89,7 +89,7 @@ class SubAccountsSection(ChildrenSection):
 class SubAccountInline(AppTabularInline):
     model = GLAccount
     fk_name = "parent"
-    fields = ["number", "name", "code", "nature", "currency", "bank_account", "is_active"]
+    fields = ["number", "name", "code", "nature", "currency", "bank_account", "is_variable", "is_active"]
     readonly_fields = ["code"]
     verbose_name = "Субсчёт"
     verbose_name_plural = "Субсчета"
@@ -104,6 +104,7 @@ class GLAccountAdmin(AppModelAdmin):
         "nature",
         "currency",
         "balance_display",
+        "is_variable",
         "is_active",
     ]
     list_display_links = ["code", "name_display"]
@@ -118,6 +119,7 @@ class GLAccountAdmin(AppModelAdmin):
 
     list_filter = [
         ("section", ChoicesDropdownFilter),
+        "is_variable",
         "is_active",
     ]
 
@@ -134,7 +136,7 @@ class GLAccountAdmin(AppModelAdmin):
                     "name",
                     ("nature", "currency"),
                     "bank_account",
-                    "is_active",
+                    ("is_variable", "is_active"),
                 ),
             },
         ),

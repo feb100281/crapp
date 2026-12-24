@@ -84,7 +84,8 @@
                                             <span class="pk-cf-spacer"></span>
                                         {% endif %}
                                         {% if r.code %}<span class="pk-cf-code">{{ r.code }}</span>{% endif %}
-                                        <span>{{ r.label }}</span>
+                                        <span{% if r.hint %} class="pk-cf-hinted" title="{{ r.hint }}"{% endif %}>{{ r.label }}</span>
+                                        {% if r.hint %}<span class="material-symbols-outlined pk-cf-hint" title="{{ r.hint }}">info</span>{% endif %}
                                     </div>
                                 </th>
                                 {% for c in r.cells %}

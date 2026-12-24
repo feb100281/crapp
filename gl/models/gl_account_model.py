@@ -103,6 +103,10 @@ class GLAccount(models.Model):
 
     description = models.TextField(blank=True, null=True, verbose_name="Описание")
     is_active = models.BooleanField(default=True, verbose_name="Активен")
+    is_variable = models.BooleanField(
+        default=False, verbose_name="Переменный расход",
+        help_text="Растёт вместе с выручкой — для точки безубыточности в P&L. У счёта действует и на субсчета",
+    )
 
     class Meta:
         verbose_name = "Счёт"

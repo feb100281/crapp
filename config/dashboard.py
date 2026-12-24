@@ -254,7 +254,7 @@ def dashboard_callback(request, context):
         pass
     context.update({
         "hero_dds": hero_dds, "hero_pl": hero_pl,
-        "pulse": pulse, "pulse_full": pulse_full, "owner": owner,
+        "pulse": pulse, "pulse_full": pulse_full, "owner": owner, "sales_to": _sales_to() if pulse else None,
         "pulse_title": __import__("pl.services.pulse", fromlist=["title"]).title(),
         "pulse_send_url": reverse("admin:pl_pulse_send") if can_send else "",
         "last_send": last_send,
@@ -288,3 +288,13 @@ def dashboard_callback(request, context):
         "sections": sections,
     })
     return context
+
+
+def _sales_to():
+    """Последняя дата продаж 1С в P&L."""
+    try:
+        from pl.models import SaleLine
+
+        return SaleLine.objects.order_by("-date").values_list("date", flat=True).first()
+    except DatabaseError:
+        return None

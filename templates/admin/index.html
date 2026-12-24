@@ -103,7 +103,7 @@
     {% if pulse and pulse_full %}
     <div class="cx-heading">
         <span class="material-symbols-outlined">ecg_heart</span>{{ pulse_title }}
-        <span class="cx-heading-note">данные на {{ pulse.on|date:"d.m.Y" }}{% if pulse.budget %} · бюджет {{ pulse.budget }}{% endif %}{% if owner %} · видно только вам{% endif %}</span>
+        <span class="cx-heading-note">данные на {{ pulse.on|date:"d.m.Y" }}{% if sales_to %} · продажи 1С по {{ sales_to|date:"d.m.Y" }}{% endif %}{% if pulse.budget %} · бюджет {{ pulse.budget }}{% endif %}{% if owner %} · видно только вам{% endif %}</span>
     </div>
     <div class="cx-pulse">
         <div class="cx-pulse-kpis">

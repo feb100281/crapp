@@ -877,3 +877,13 @@ td.pk-pf-good { background: #1a7a5e0d; }
 .pk-ic-bad .pk-ic-st { background: #fbe9e7; color: #a53b2a; }
 .pk-ic-bad td { color: #7a2d20; }
 .pk-ic-unk .pk-ic-st { background: #fdf3de; color: #8a6100; }
+.pk-pl-table tr.pk-cf-memo td, .pk-pl-table tr.pk-cf-memo th { color: var(--color-pk-muted); font-size: 11.5px; font-style: italic; font-weight: 400; background: #fbfcfd; border-top: 1px dashed #e5e7eb; }
+.pk-cf-hint { font-size: 14px; color: #9ca3af; vertical-align: -2px; margin-left: 4px; cursor: help; }
+.pk-cf-hinted { cursor: help; }
+.pk-pl-table tr[class^="pk-cf-be"] th, .pk-pl-table tr[class^="pk-cf-be"] td { background: #f3f6fc; font-size: 12.5px; color: #374151; }
+.pk-pl-table tr[class^="pk-cf-be"] th { box-shadow: inset 3px 0 0 #102EA0; }
+.pk-pl-table tr.pk-cf-be-first th, .pk-pl-table tr.pk-cf-be-first td { border-top: 2px solid #c9d3ee; }
+.pk-pl-table tr.pk-cf-be-last th, .pk-pl-table tr.pk-cf-be-last td { border-bottom: 2px solid #c9d3ee; }
+.pk-pl-table tr.pk-cf-be-main th, .pk-pl-table tr.pk-cf-be-main td { color: #0B1F6A; font-weight: 600; font-size: 13px; }
+.pk-pl-table tr[class^="pk-cf-be"] td.pk-be-ok { color: #2f7d4f; font-weight: 600; }
+.pk-pl-table tr[class^="pk-cf-be"] td.pk-be-bad { color: #b4412e; font-weight: 600; }

@@ -58,6 +58,33 @@ TOTALS = {
     "NET": tuple(s for s in Section if s >= 20),
 }
 MARGINS = {"GROSS": "Валовая маржа", "EBITDA": "Рентабельность EBITDA", "NET": "Чистая рентабельность"}
+MARGIN_HINTS = {
+    "GROSS": "Валовая прибыль / выручка без НДС. Сколько остаётся с каждого рубля продаж после прямых расходов "
+             "(себестоимость, доставка, таможня, упаковка).",
+    "EBITDA": "EBITDA / выручка без НДС. Операционная прибыль до амортизации, процентов и налогов "
+              "в процентах от выручки.",
+    "NET": "Чистая прибыль / выручка без НДС.",
+}
+BE_HINTS = {
+    "cm": "Сколько остаётся с каждого рубля выручки после переменных расходов — тех, что растут вместе с продажами "
+          "(себестоимость, доставка, таможня, эквайринг, посредники). Эти деньги идут на покрытие постоянных расходов.\n"
+          "Формула: (выручка − переменные расходы) / выручка.\n"
+          "Чем выше процент, тем меньше выручки нужно, чтобы выйти в ноль. "
+          "Переменные расходы отмечены галочкой в «Плане счетов».",
+    "be": "Выручка без НДС, при которой EBITDA = 0: маржинальный доход ровно покрывает постоянные расходы "
+          "(аренда, ФОТ, маркетинг, офис…).\n"
+          "Формула: постоянные расходы / маржинальный доход в %.\n"
+          "Факт выше точки — прибыль, ниже — убыток.",
+    "be_vat": "Та же точка безубыточности, пересчитанная с НДС — для сравнения с выручкой с НДС "
+              "(касса, 1С, отчёты магазинов).",
+    "safe": "На сколько процентов факт выручки выше или ниже точки безубыточности.\n"
+            "Формула: (факт выручки − точка) / факт.\n"
+            "+20% — выручка может упасть на 20%, прежде чем EBITDA уйдёт в минус.\n"
+            "−50% — выручки не хватает: точка в 1,5 раза больше факта, чтобы выйти в ноль, "
+            "продажи нужно поднять на 50% (или снизить постоянные расходы).",
+    "memo_vat": "Выручка из строки «Выручка» вместе с НДС. Справочно, в итоги не входит. "
+                "По товарам комитентов — наше вознаграждение с НДС, а не вся цена продажи.",
+}
 
 SOURCE_STYLE = {
     PLSource.SALES: "success", PLSource.COGS: "info", PLSource.EST: "warning", PLSource.FEE: "info",
@@ -213,6 +240,56 @@ def payroll_depts_hint(request) -> None:
             '<a href="{}" class="underline font-semibold">Сопоставить</a>',
             ", ".join(n for n, _ in unknown), reverse("admin:pl_department_match_1c"),
         ))
+
+
+def _variable_codes() -> set[str]:
+    """Коды счетов P&L, отмеченных переменными (с субсчетами отмеченных счетов)."""
+    from django.db.models import Q
+
+    from gl.models import GLAccount
+
+    return set(GLAccount.objects.filter(Q(is_variable=True) | Q(parent__is_variable=True))
+               .values_list("code", flat=True))
+
+
+def _break_even(add, revenue, rev_vat, var_cost, ebitda):
+    """Справочные строки после EBITDA: маржинальный доход, точка безубыточности, запас прочности."""
+
+    def calc(rev, vat, var, eb):
+        cm = rev + var                              # переменные расходы — с минусом
+        fixed = cm - eb                             # постоянные: всё, что до EBITDA, кроме переменных
+        if rev <= 0 or cm <= 0:
+            return cm, None, None, None
+        be = fixed / (cm / rev) if fixed > 0 else 0.0
+        return cm, be, be * (1 + vat / rev), (rev - be) / rev
+
+    cols = [calc(*x) for x in zip(revenue, rev_vat, var_cost, ebitda)]
+    tot = calc(sum(revenue), sum(rev_vat), sum(var_cost), sum(ebitda))
+
+    def money_row(label, idx, kind, hint):
+        vals = [c[idx] or 0.0 for c in cols]
+        cells = [{"v": money(c[idx]) if c[idx] is not None else "—", "neg": False, "url": ""} for c in cols]
+        row = add(kind, label, vals, pct=cells)
+        row["total"] = {"v": money(tot[idx]) if tot[idx] is not None else "—", "neg": False, "url": ""}
+        row["hint"] = hint
+        return row
+
+    cm_pct = [{"v": _pct(c[0], r), "neg": c[0] < 0, "url": ""} for c, r in zip(cols, revenue)]
+    row = add("be-first", "Маржинальный доход, % выручки", [c[0] for c in cols], pct=cm_pct)
+    row["total"] = {"v": _pct(tot[0], sum(revenue)), "neg": tot[0] < 0, "url": ""}
+    row["hint"], row["raw"] = BE_HINTS["cm"], [_pct(c[0], r) for c, r in zip(cols, revenue)] + [_pct(tot[0], sum(revenue))]
+    money_row("Точка безубыточности, выручка без НДС", 1, "be-main", BE_HINTS["be"])
+    money_row("Точка безубыточности, выручка с НДС", 2, "be", BE_HINTS["be_vat"])
+
+    def sp(x):
+        return "—" if x is None else f"{x * 100:+.0f}%".replace("-", "−")
+
+    safe = [{"v": sp(c[3]), "neg": c[3] is not None and c[3] < 0, "url": "",
+             "pf_css": "" if c[3] is None else ("pk-be-ok" if c[3] >= 0 else "pk-be-bad")} for c in cols]
+    row = add("be-last", "Запас прочности", [c[3] or 0 for c in cols], pct=safe)
+    row["total"] = {"v": sp(tot[3]), "neg": tot[3] is not None and tot[3] < 0, "url": "",
+                    "pf_css": "" if tot[3] is None else ("pk-be-ok" if tot[3] >= 0 else "pk-be-bad")}
+    row["hint"], row["raw"] = BE_HINTS["safe"], [sp(c[3]) for c in cols] + [sp(tot[3])]
 
 
 def _asset_url(name: str | None) -> str:
@@ -455,7 +532,7 @@ class PLReportAdmin(DashboardAdmin):
         fields = ["year", "month", "section", "group_code", "group_name", "account_code", "account_name"]
         if mode == "d":
             fields.append("department")
-        data = list(qs.values(*fields).annotate(s=Sum("amount")).order_by())
+        data = list(qs.values(*fields).annotate(s=Sum("amount"), vat=Sum("vat")).order_by())
         period_name = "весь период" if year is None else f"{year} год"
         if part:
             period_name = _bucket_title(part)
@@ -488,10 +565,17 @@ class PLReportAdmin(DashboardAdmin):
         by_acc: dict[str, list] = defaultdict(vec)
         groups: dict[int, dict] = defaultdict(dict)       # section → {group_code: name}
         subs: dict[str, dict] = defaultdict(dict)         # group_code → {account_code: name}
+        rev_vat = vec()                                   # НДС с выручки — для справочной строки
+        var_cost = vec()                                  # переменные расходы — для точки безубыточности
+        var_codes = _variable_codes()
         for r in data:
             i = index[key(r)]
             v = r["s"] or 0.0
             by_section[r["section"]][i] += v
+            if r["section"] == Section.REVENUE:
+                rev_vat[i] += r["vat"] or 0.0
+            elif r["account_code"] in var_codes or r["group_code"] in var_codes:
+                var_cost[i] += v
             by_group[r["group_code"]][i] += v
             groups[r["section"]][r["group_code"]] = r["group_name"]
             if r["account_code"] != r["group_code"]:
@@ -619,8 +703,11 @@ class PLReportAdmin(DashboardAdmin):
                 if key in MARGINS:
                     pct = [{"v": _pct(v, r), "neg": v < 0, "url": ""} for v, r in zip(values, revenue)]
                     row = add("pctrow", MARGINS[key], values, pct=pct)
+                    row["hint"] = MARGIN_HINTS.get(key, "")
                     row["total"] = {"v": _pct(sum(values), sum(revenue)), "neg": sum(values) < 0, "url": ""}
                     row["raw"] = [_pct(v, r) for v, r in zip(values, revenue)] + [_pct(sum(values), sum(revenue))]
+                if key == "EBITDA" and var_codes:
+                    _break_even(add, revenue, rev_vat, var_cost, values)
                 continue
             if key not in by_section:
                 continue
@@ -640,6 +727,12 @@ class PLReportAdmin(DashboardAdmin):
                         drill={"acc": acode}, pv=p_acc.get(acode, vec()))
                 for aname, values in sorted(assets.items(), key=lambda x: sum(x[1])):
                     add("sub", aname, values, parent=gid, drill={"grp": gcode, "ref": aname})
+            if key == Section.REVENUE and any(round(v) for v in rev_vat):
+                gross = [a + b for a, b in zip(by_section[key], rev_vat)]
+                memo = [{"v": money(v) if round(v) else "", "neg": round(v) < 0, "url": ""} for v in gross]
+                row = add("memo", "Справочно: выручка с НДС", gross, pct=memo)
+                row["hint"] = BE_HINTS["memo_vat"]
+                row["total"] = {"v": money(sum(gross)), "neg": sum(gross) < 0, "url": ""}
 
         self._store_metrics(table, data, index, n, mode, scope_q, revenue, by_group,
                             [sum(by_section.get(x, vec())[i] for x in TOTALS["GROSS"]) for i in range(n)], cols)
