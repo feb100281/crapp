@@ -26,6 +26,11 @@ ALWAYS_KEEP = [
     "auth_permission",
     "django_content_type",
     "django_session",
+    # рассылка настраивается на сайте: получатели и история
+    "pl_notifyrecipient",
+    "pl_notifyrecipient_departments",
+    "pl_notifysend",
+    "pl_alertsent",
     "django_admin_log",
 ]
 BACKUPS_KEEP = 2

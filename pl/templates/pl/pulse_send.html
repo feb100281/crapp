@@ -8,8 +8,7 @@
             <div class="pk-hero-sub">Проверьте, что и кому уйдёт. Сводку получают те, кто подписан на всю компанию; руководители подразделений — только сигналы своих подразделений. Уже отправленный сигнал повторяется, только если вырос.</div>
         </div>
         <div class="pk-export-bar">
-            <form method="post">{% csrf_token %}<input type="hidden" name="next" value="{{ request.GET.next }}">
-                <button class="pk-btn pk-btn-primary"{% if not letters %} disabled{% endif %}><span class="material-symbols-outlined">send</span>Данные проверены — разослать</button></form>
+            <button form="pk-ps-form" class="pk-btn pk-btn-primary"{% if not letters %} disabled{% endif %}><span class="material-symbols-outlined">send</span>Данные проверены — разослать выбранным</button>
             <a href="{{ recipients_url }}" class="pk-btn">Получатели ({{ letters|length }})</a>
             <a href="{{ add_url }}" class="pk-btn"><span class="material-symbols-outlined">person_add</span>Добавить</a>
             <a href="{{ history_url }}" class="pk-btn">История</a>
@@ -33,9 +32,12 @@
             {% endfor %}
         </div>
         <div class="pk-card pk-ps-col">
-            <div class="pk-bd-knobs-title">Кому уйдёт</div>
+            <form method="post" id="pk-ps-form">{% csrf_token %}<input type="hidden" name="next" value="{{ request.GET.next }}">
+            <div class="pk-bd-knobs-title">Кому уйдёт
+                {% if letters %}<span class="pk-ps-pick"><a href="#" onclick="pkPick(true);return false">все</a> · <a href="#" onclick="pkPick(false);return false">никого</a></span>{% endif %}</div>
             {% for l in letters %}
-                <div class="pk-ps-to{% if l.empty or not l.channels %} pk-ps-to-off{% endif %}">
+                <label class="pk-ps-to{% if l.empty or not l.channels %} pk-ps-to-off{% endif %}">
+                    <input type="checkbox" name="to" value="{{ l.recipient.pk }}" class="pk-ps-check"{% if not l.empty and l.channels %} checked{% else %} disabled{% endif %}>
                     <div><b>{{ l.recipient.name }}</b>
                         <em>{% for c in l.channels %}{% if c == "telegram" %}Telegram{% else %}{{ l.recipient.email }}{% endif %}{% if not forloop.last %} · {% endif %}{% empty %}нет канала — укажите Telegram или почту{% endfor %}</em></div>
                     <div class="pk-ps-what">
@@ -45,11 +47,19 @@
                         {% if l.skipped %}<span class="pk-ps-tag pk-ps-tag-off" title="уже уходили и не выросли">повторов не будет: {{ l.skipped }}</span>{% endif %}
                         {% if l.empty %}<span class="pk-ps-tag pk-ps-tag-off">нечего отправлять</span>{% endif %}
                     </div>
-                </div>
+                </label>
             {% empty %}
                 <div class="pk-dd-empty">Получателей пока нет. <a href="{{ add_url }}" class="pk-cf-link">Добавьте себя</a> — Telegram из подключённых к боту или почту.</div>
             {% endfor %}
+            </form>
         </div>
     </div>
 </div>
+<script>
+function pkPick(v) {
+    document.querySelectorAll(".pk-ps-check:not(:disabled)").forEach(function (c) {
+        c.checked = v;
+    });
+}
+</script>
 {% endblock %}

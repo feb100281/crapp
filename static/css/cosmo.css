@@ -919,3 +919,10 @@ td.pk-pf-good { background: #1a7a5e0d; }
 .pk-ua-filter{display:flex;align-items:center;gap:10px;margin:0}
 .pk-ua-filter .pk-select{min-width:280px}
 .pk-ua-check{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--color-pk-text,#1f2937);white-space:nowrap}
+/* рассылка: выбор получателей */
+.pk-ps-to{cursor:pointer}
+.pk-ps-to .pk-ps-check{width:16px;height:16px;margin-right:10px;accent-color:var(--color-pk-navy,#1f5e4e);flex:none}
+.pk-ps-pick{margin-left:10px;font-size:12px;font-weight:500;text-transform:none;letter-spacing:0}
+.pk-ps-pick a{color:var(--color-pk-navy,#1f5e4e);text-decoration:underline}
+.pk-ps-to{align-items:center}
+.pk-ps-to>div:first-of-type{display:flex;flex-direction:column;gap:2px;flex:1}

@@ -116,10 +116,13 @@ def money_rows(on: date) -> list[dict]:
 
 
 def _last_day() -> date:
-    from dashboard.models import CashBalanceDay
+    """Дата последней банковской выписки: касса и переоценка валюты идут своими датами."""
+    from django.db.models import Max
 
-    d = CashBalanceDay.objects.order_by("-date").values_list("date", flat=True).first()
-    return d or date.today()
+    from dashboard.models import CashBalanceDay, CashFlow
+
+    d = CashFlow.objects.filter(source__in=("BANK", "FEE")).aggregate(d=Max("date"))["d"]
+    return d or CashBalanceDay.objects.order_by("-date").values_list("date", flat=True).first() or date.today()
 
 
 # ----------------------------------------------------------------------

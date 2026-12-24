@@ -71,7 +71,11 @@ class NotifyRecipientAdmin(AppModelAdmin):
         if request.method == "POST":
             if not self.has_change_permission(request):
                 raise PermissionDenied
-            s = notify.send(p, request.user, request.build_absolute_uri("/").rstrip("/"))
+            only = {int(x) for x in request.POST.getlist("to") if x.isdigit()}
+            if not only:
+                messages.warning(request, "Не выбран ни один получатель")
+                return redirect(reverse("admin:pl_pulse_send"))
+            s = notify.send(p, request.user, request.build_absolute_uri("/").rstrip("/"), only=only)
             if s.failed:
                 messages.warning(request, f"Отправлено: {s.sent}, ошибок: {s.failed}. Подробности — в истории рассылки.")
             elif s.sent:

@@ -94,11 +94,12 @@ def _email(to: str, subject: str, html: str, text: str) -> None:
     msg.send()
 
 
-def send(p: Pulse, user=None, base_url: str = "") -> NotifySend:
+def send(p: Pulse, user=None, base_url: str = "", only=None) -> NotifySend:
+    """only — id получателей, выбранных на странице рассылки; None — все."""
     base = getattr(settings, "SITE_URL", "") or base_url      # без SITE_URL — адрес, с которого нажали кнопку
     log, ok, bad = [], 0, 0
     for l in plan(p):
-        if l.empty or not l.channels:
+        if l.empty or not l.channels or (only is not None and l.recipient.pk not in only):
             continue
         subject = f"{title()} · {p.on:%d.%m.%Y}" + (f" · сигналов: {len(l.signals)}" if l.signals else "")
         delivered = False
