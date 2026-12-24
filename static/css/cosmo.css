@@ -891,3 +891,31 @@ td.pk-pf-good { background: #1a7a5e0d; }
 .pk-var:hover { border-color: #102EA0; }
 .pk-var.pk-var-yes { background: #eef2ff; border-color: #c7d0f0; color: #102EA0; font-weight: 600; }
 .pk-var.pk-var-inh { cursor: default; opacity: .7; }
+/* бюджет денег: выбор подразделения */
+.pk-bd-scope{gap:10px;align-items:center;justify-content:flex-start}
+.pk-bd-scope-label{font-size:12px;font-weight:600;color:var(--color-pk-muted,#6b7280);text-transform:uppercase;letter-spacing:.04em}
+.pk-bd-scope .pk-select{min-width:240px}
+.pk-cf-dept{color:var(--color-pk-navy,#1f5e4e);font-weight:500}
+/* бюджет P&L: шаблон с НДС / без */
+.pk-bd-tpl{display:inline-flex;align-items:center;gap:6px;height:34px;padding:0 4px 0 12px;border:1px solid var(--color-pk-line,#d9dee3);border-radius:8px;background:#fff;font-size:13px;color:var(--color-pk-text,#1f2937)}
+.pk-bd-tpl .material-symbols-outlined{font-size:18px}
+.pk-bd-tpl-opt{padding:4px 10px;border-radius:6px;background:var(--color-pk-surface,#eef4f1);color:var(--color-pk-navy,#1f5e4e);font-weight:600;text-decoration:none}
+.pk-bd-tpl-opt:hover{background:var(--color-pk-navy,#1f5e4e);color:#fff}
+/* бюджет P&L: выбор базы */
+.pk-bd-base-switch{display:flex;align-items:center;gap:6px;margin-top:12px;font-size:13px;color:rgba(255,255,255,.8)}
+.pk-bd-base-switch form{margin:0}
+.pk-bd-base-opt{padding:4px 12px;border-radius:999px;border:1px solid rgba(255,255,255,.35);background:transparent;color:#fff;font-size:12px;font-weight:600;cursor:pointer}
+.pk-bd-base-opt:hover{background:rgba(255,255,255,.12)}
+.pk-bd-base-opt.pk-on{background:#fff;color:var(--color-pk-navy,#1f5e4e);border-color:#fff;cursor:default}
+/* бюджет P&L: меню шаблона */
+.pk-bd-tpl{position:relative;display:inline-block;height:auto;padding:0;border:0;background:none}
+.pk-bd-tpl>summary{list-style:none;cursor:pointer}
+.pk-bd-tpl>summary::-webkit-details-marker{display:none}
+.pk-bd-tpl-menu{position:absolute;z-index:30;top:calc(100% + 6px);left:0;min-width:240px;padding:6px;background:#fff;border:1px solid var(--color-pk-line,#d9dee3);border-radius:10px;box-shadow:0 10px 30px rgba(15,23,42,.12)}
+.pk-bd-tpl-head{padding:8px 10px 4px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--color-pk-muted,#6b7280)}
+.pk-bd-tpl-menu a{display:block;padding:7px 10px;border-radius:6px;font-size:13px;color:var(--color-pk-text,#1f2937);text-decoration:none}
+.pk-bd-tpl-menu a:hover{background:var(--color-pk-surface,#eef4f1);color:var(--color-pk-navy,#1f5e4e)}
+/* разноска по подразделениям */
+.pk-ua-filter{display:flex;align-items:center;gap:10px;margin:0}
+.pk-ua-filter .pk-select{min-width:280px}
+.pk-ua-check{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--color-pk-text,#1f2937);white-space:nowrap}

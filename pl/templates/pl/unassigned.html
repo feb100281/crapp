@@ -6,14 +6,24 @@
     <div class="pk-cf-toolbar">
         <div class="pk-seg">
             {% for y in years %}
-                <a href="?y={{ y|unlocalize }}&m={{ mode }}" class="pk-seg-item{% if year == y|unlocalize|stringformat:'s' %} pk-seg-active{% endif %}">{{ y|unlocalize }}</a>
+                <a href="?y={{ y|unlocalize }}&m={{ mode }}{% if acc %}&acc={{ acc }}{% endif %}{% if every %}&all=1{% endif %}" class="pk-seg-item{% if year == y|unlocalize|stringformat:'s' %} pk-seg-active{% endif %}">{{ y|unlocalize }}</a>
             {% endfor %}
-            <a href="?m={{ mode }}" class="pk-seg-item{% if not year %} pk-seg-active{% endif %}">Весь период</a>
+            <a href="?m={{ mode }}{% if acc %}&acc={{ acc }}{% endif %}{% if every %}&all=1{% endif %}" class="pk-seg-item{% if not year %} pk-seg-active{% endif %}">Весь период</a>
         </div>
         <div class="pk-seg">
             <a href="?{{ q_year }}&m=cp" class="pk-seg-item{% if mode == 'cp' %} pk-seg-active{% endif %}">По контрагентам</a>
             <a href="?{{ q_year }}&m=pay" class="pk-seg-item{% if mode == 'pay' %} pk-seg-active{% endif %}">По платежам</a>
         </div>
+        <form method="get" class="pk-ua-filter">
+            {% if year %}<input type="hidden" name="y" value="{{ year }}">{% endif %}
+            <input type="hidden" name="m" value="{{ mode }}">
+            <select name="acc" class="pk-select" onchange="this.form.submit()">
+                <option value="">Все статьи</option>
+                {% for a in accounts %}<option value="{{ a.account_code }}"{% if a.account_code == acc %} selected{% endif %}>{{ a.account_code }} {{ a.account_name }} · {{ a.n|unlocalize }}</option>{% endfor %}
+                {% if acc and not accounts|length %}<option value="{{ acc }}" selected>{{ acc }}</option>{% endif %}
+            </select>
+            {% if acc %}<label class="pk-ua-check" title="Показать и выгрузить все платежи статьи — и уже отнесённые к подразделению"><input type="checkbox" name="all" value="1"{% if every %} checked{% endif %} onchange="this.form.submit()"> все платежи статьи</label>{% endif %}
+        </form>
     </div>
 
     <div class="pk-card pk-cf-card">
@@ -25,6 +35,10 @@
             </span>
             <span class="pk-cf-hint">Платежей: {{ count|unlocalize }} · итого: {{ total }}</span>
             <a href="{{ xlsx_url }}" class="pk-btn pk-btn-excel"><span class="material-symbols-outlined">download</span>Excel</a>
+            <a href="{{ assign_xlsx_url }}" class="pk-btn" title="Excel, где коллега выбирает подразделение по каждому контрагенту и полису / договору; готов к печати"><span class="material-symbols-outlined">edit_note</span>Excel для разноски</a>
+            {% if can_edit %}<form method="post" enctype="multipart/form-data" action="{{ assign_upload_url }}" class="pk-bd-inline">{% csrf_token %}
+                <label class="pk-btn" title="Загрузить заполненный «Excel для разноски»: подразделения встанут платежам, P&amp;L и ДДС обновятся"><span class="material-symbols-outlined">upload</span>Загрузить разноску
+                    <input type="file" name="file" accept=".xlsx" hidden onchange="this.form.submit()"></label></form>{% endif %}
             <a href="{{ rules_url }}" class="pk-btn"><span class="material-symbols-outlined">rule</span>Все правила</a>
         </div>
         <div class="pk-cf-scroll">

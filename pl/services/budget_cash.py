@@ -35,11 +35,20 @@ NON_CASH = ("2501",)          # курсовые разницы
 NO_GAP = "—"                  # строка без статьи ДДС
 
 
-def _base_turnover(v: BudgetVersion) -> dict[str, float]:
+COMMON_FACT = ("Общие расходы", "Не распределено")      # факт «Не распределено» в бюджете — у общих расходов
+
+
+def dept_filter(dept: str | None) -> dict:
+    if not dept:
+        return {}
+    return {"department__in": COMMON_FACT} if dept == COMMON_FACT[0] else {"department": dept}
+
+
+def _base_turnover(v: BudgetVersion, dept: str | None = None) -> dict[str, float]:
     months = window_months(v)
     lo, hi = f"{months[0]:%Y-%m}", f"{months[-1]:%Y-%m}"
     return {c: s or 0.0 for c, s in CashFlow.objects.filter(period__gte=lo, period__lte=hi, is_conversion=False,
-                                                                    cf_code__isnull=False)
+                                                                    cf_code__isnull=False, **dept_filter(dept))
             .values_list("cf_code").annotate(s=Sum("amount_rub"))}
 
 
@@ -93,66 +102,133 @@ class CashMap:
         return self._shares([c for c, _ in maps]), vat, "по привязке статей ДДС"
 
 
-def cash_budget(v: BudgetVersion) -> dict:
-    cm = CashMap(v)
-    plan = defaultdict(lambda: [0.0] * 12)       # cf → 12 мес.
-    gaps = defaultdict(lambda: [0.0] * 12)       # счёт P&L без статьи ДДС
-    gap_names = {}
-    vat_out, vat_in = [0.0] * 12, [0.0] * 12
-    explain = []
-    rates = [rate_on(__import__("datetime").date(v.year, m, 1)) / 100 for m in range(1, 13)]
+def cash_depts(v: BudgetVersion) -> list[str]:
+    """Подразделения бюджета денег: есть бюджет P&L и не закрыты до начала года."""
+    import datetime
 
-    data = defaultdict(lambda: [0.0] * 12)
+    from django.db.models import Q
+
+    from ..models import Department
+
+    names = set(BudgetValue.objects.filter(version=v, source="PLAN").values_list("department", flat=True).distinct())
+    return list(Department.objects.filter(name__in=names)
+                .filter(Q(closed_on=None) | Q(closed_on__gte=datetime.date(v.year, 1, 1)))
+                .order_by("sort", "name").values_list("name", flat=True))
+
+
+def _zero():
+    return [0.0] * 12
+
+
+def dept_plans(v: BudgetVersion, cm: CashMap | None = None, only: str | None = None) -> dict:
+    """
+    Бюджет денег по подразделениям: бюджет P&L подразделения → статьи ДДС, плюс ручные суммы подразделения.
+    НДС к уплате и строки вне P&L — уровень компании, здесь их нет.
+    """
+    import datetime
+
+    cm = cm or CashMap(v)
+    rates = [rate_on(datetime.date(v.year, m, 1)) / 100 for m in range(1, 13)]
+    data = defaultdict(lambda: defaultdict(_zero))           # отдел → счёт → 12 мес.
     names, sections = {}, {}
-    for code, name, sec, m, s in (BudgetValue.objects.filter(version=v, source="PLAN")
-                                  .values_list("account_code", "account_name", "section", "month")
-                                  .annotate(s=Sum("amount"))):
-        data[code][m - 1] += s or 0.0
+    qs = BudgetValue.objects.filter(version=v, source="PLAN")
+    if only:
+        qs = qs.filter(department=only)
+    for d, code, name, sec, m, x in (qs.values_list("department", "account_code", "account_name", "section", "month")
+                                     .annotate(s=Sum("amount"))):
+        data[d][code][m - 1] += x or 0.0
         names[code], sections[code] = name, sec
 
-    for code in sorted(data):
-        if code.startswith(NON_CASH) or sections[code] == Section.TAX:
-            continue
-        vals = data[code]
-        targets, vat, how = cm.targets(code, sections[code])
-        t = cm.term(code)
-        lag = t.lag if t else 0
-        if t is not None and sections[code] != Section.REVENUE:
-            vat = t.with_vat
-        if code.startswith("2401"):
-            vat = False
-        if code == "2401002" and t is None:
-            lag = 1
-        gross = [x * (1 + rates[i]) if vat else x for i, x in enumerate(vals)]
-        for i, x in enumerate(vals):
-            if vat:
-                (vat_out if x > 0 else vat_in)[i] += abs(x) * rates[i]
-        shifted = [gross[(i - lag) % 12] for i in range(12)]
-        if not targets:
-            gaps[code] = [a + b for a, b in zip(gaps[code], shifted)]
-            gap_names[code] = names[code]
-        for cf, share in targets:
-            plan[cf] = [a + b * share for a, b in zip(plan[cf], shifted)]
-        explain.append({"code": code, "name": names[code], "how": how, "lag": lag, "vat": vat,
-                        "cf": ", ".join(f"{cf} {cm.items[cf].name if cf in cm.items else ''} {share * 100:.0f}%"
-                                        for cf, share in targets) or "—",
-                        "total": sum(vals)})
+    plans, gaps = {}, defaultdict(lambda: defaultdict(_zero))
+    gap_names, explain = {}, {}
+    vat_out, vat_in = _zero(), _zero()
+    for d, accs in data.items():
+        plan = defaultdict(_zero)
+        for code in sorted(accs):
+            if code.startswith(NON_CASH) or sections[code] == Section.TAX:
+                continue
+            vals = accs[code]
+            targets, vat, how = cm.targets(code, sections[code])
+            t = cm.term(code)
+            lag = t.lag if t else 0
+            if t is not None and sections[code] != Section.REVENUE:
+                vat = t.with_vat
+            if code.startswith("2401"):
+                vat = False
+            if code == "2401002" and t is None:
+                lag = 1
+            gross = [x * (1 + rates[i]) if vat else x for i, x in enumerate(vals)]
+            for i, x in enumerate(vals):
+                if vat:
+                    (vat_out if x > 0 else vat_in)[i] += abs(x) * rates[i]
+            shifted = [gross[(i - lag) % 12] for i in range(12)]
+            if not targets:
+                gaps[d][code] = [a + b for a, b in zip(gaps[d][code], shifted)]
+                gap_names[code] = names[code]
+            for cf, share in targets:
+                plan[cf] = [a + b * share for a, b in zip(plan[cf], shifted)]
+            e = explain.get(code)
+            if e is None:
+                explain[code] = {"code": code, "name": names[code], "how": how, "lag": lag, "vat": vat,
+                                 "cf": ", ".join(f"{cf} {cm.items[cf].name if cf in cm.items else ''} {share * 100:.0f}%"
+                                                 for cf, share in targets) or "—",
+                                 "total": sum(vals)}
+            else:
+                e["total"] += sum(vals)
+        plans[d] = plan
 
-    vat_due = [vat_out[i] - vat_in[i] for i in range(12)]
-    vat_pay = [-max(vat_due[(i - 1) % 12], 0) for i in range(12)]
-    plan[ENP] = [a + b for a, b in zip(plan[ENP], vat_pay)]
+    # ручные суммы подразделений заменяют расчёт
+    manual = defaultdict(dict)               # отдел → (статья, месяц) → сумма по расчёту
+    notes = defaultdict(dict)
+    cells = CashBudgetCell.objects.filter(version=v, department__isnull=False).select_related("cf_item", "department")
+    if only:
+        cells = cells.filter(department__name=only)
+    for c in cells:
+        d = c.department.name
+        plan = plans.setdefault(d, defaultdict(_zero))
+        if not isinstance(plan, defaultdict):
+            plan = plans[d] = defaultdict(_zero, plan)
+        code = c.cf_item.code
+        manual[d][(code, c.month)] = plan[code][c.month - 1]
+        plan[code][c.month - 1] = float(c.amount)
+        if c.note:
+            notes[d][code] = c.note
+    return {"plans": plans, "gaps": gaps, "gap_names": gap_names, "vat_out": vat_out, "vat_in": vat_in,
+            "explain": [explain[k] for k in sorted(explain)], "manual": manual, "notes": notes, "cm": cm}
 
-    extra = list(CashBudgetLine.objects.filter(version=v).select_related("cf_item"))
-    for l in extra:
-        plan[l.cf_item.code] = [a + float(getattr(l, f"m{i}")) for i, a in enumerate(plan[l.cf_item.code], start=1)]
 
-    # ручные суммы заменяют расчёт
-    manual = {}                 # (статья, месяц) → сумма по расчёту
-    for c in CashBudgetCell.objects.filter(version=v).select_related("cf_item"):
-        manual[(c.cf_item.code, c.month)] = plan[c.cf_item.code][c.month - 1]
-        plan[c.cf_item.code][c.month - 1] = float(c.amount)
+def cash_budget(v: BudgetVersion, dept: str | None = None) -> dict:
+    cm = CashMap(v)
+    dp = dept_plans(v, cm, only=dept)
+    plan = defaultdict(_zero)
+    for p in dp["plans"].values():
+        for cf, vals in p.items():
+            plan[cf] = [a + b for a, b in zip(plan[cf], vals)]
+    gaps = defaultdict(_zero)
+    for g in dp["gaps"].values():
+        for code, vals in g.items():
+            gaps[code] = [a + b for a, b in zip(gaps[code], vals)]
+    gap_names, explain = dp["gap_names"], dp["explain"]
+    vat_out, vat_in = dp["vat_out"], dp["vat_in"]
 
-    opening, opening_src = _opening(v)
+    if dept:
+        vat_pay = _zero()
+        extra = []
+        manual = dp["manual"].get(dept, {})
+    else:
+        vat_due = [vat_out[i] - vat_in[i] for i in range(12)]
+        vat_pay = [-max(vat_due[(i - 1) % 12], 0) for i in range(12)]
+        plan[ENP] = [a + b for a, b in zip(plan[ENP], vat_pay)]
+        extra = list(CashBudgetLine.objects.filter(version=v).select_related("cf_item"))
+        for l in extra:
+            plan[l.cf_item.code] = [a + float(getattr(l, f"m{i}")) for i, a in enumerate(plan[l.cf_item.code], start=1)]
+        # ручные суммы компании заменяют итог
+        manual = {}
+        for c in CashBudgetCell.objects.filter(version=v, department__isnull=True).select_related("cf_item"):
+            manual[(c.cf_item.code, c.month)] = plan[c.cf_item.code][c.month - 1]
+            plan[c.cf_item.code][c.month - 1] = float(c.amount)
+
+    opening, opening_src = _opening(v) if not dept else (0.0, "по подразделению — без остатка")
     rows = []
     act_names = {1: "Операционная деятельность", 2: "Инвестиционная деятельность", 3: "Финансовая деятельность",
                  4: "Внутригрупповые перемещения"}
@@ -167,8 +243,10 @@ def cash_budget(v: BudgetVersion) -> dict:
     def summ(codes):
         return [sum(plan[c][i] for c in codes) for i in range(12)]
 
+    turn = cm.turn if not dept else _base_turnover(v, dept)
+
     def base(codes):
-        return sum(cm.turn.get(c, 0.0) for c in codes)
+        return sum(turn.get(c, 0.0) for c in codes)
 
     net = [0.0] * 12
     open_state = {}
@@ -220,8 +298,30 @@ def cash_budget(v: BudgetVersion) -> dict:
     low = min(range(12), key=lambda i: balance[i])
     return {
         "rows": rows, "net": net, "manual": manual, "open_state": open_state, "balance": balance, "opening": opening, "opening_src": opening_src,
-        "vat_out": vat_out, "vat_in": vat_in, "vat_pay": vat_pay, "explain": explain,
+        "vat_out": vat_out, "vat_in": vat_in, "vat_pay": vat_pay, "explain": explain, "dept": dept,
         "low": low, "low_value": balance[low], "gaps": len(gaps), "extra": len(extra),
         "inflow": sum(sum(x for x in plan[c] if x > 0) for c in plan),
         "outflow": sum(sum(x for x in plan[c] if x < 0) for c in plan) + sum(sum(g) for g in gaps.values()),
     }
+
+
+def vat_flags(v: BudgetVersion, codes, cm: CashMap | None = None) -> dict[str, bool]:
+    """Есть ли НДС в оплате по счёту P&L — те же правила, что в расчёте бюджета денег."""
+    cm = cm or CashMap(v)
+    sections = dict(GLAccount.objects.filter(code__in=list(codes)).values_list("code", "section"))
+    out = {}
+    for code in codes:
+        sec = sections.get(code)
+        if sec == Section.REVENUE:
+            out[code] = True
+            continue
+        if code.startswith(NON_CASH) or code.startswith("2401") or sec == Section.TAX:
+            out[code] = False
+            continue
+        t = cm.term(code)
+        if t is not None:
+            out[code] = bool(t.with_vat)
+            continue
+        targets, vat, _ = cm.targets(code, sec)
+        out[code] = bool(targets) and vat           # нет оплаты (амортизация и т.п.) — без НДС
+    return out

@@ -8,7 +8,15 @@
         <div class="pk-hero">
             <div class="pk-hero-kicker">Бюджет {{ v.year|stringformat:'d' }} · {{ v.name }} · {{ v.get_status_display|lower }}{% if dept %} · {{ dept }}{% endif %}</div>
             <div class="pk-hero-title">Бюджет доходов и расходов</div>
-            <div class="pk-hero-sub">₽ без НДС. База для сравнения — факт {{ base_window }}{% if v.computed_at %} · пересчитан {{ v.computed_at|date:"d.m H:i" }}{% endif %}{% if campaigns %} · кампаний маркетинга в году: {{ campaigns }}{% endif %}</div>
+            <div class="pk-hero-sub">₽ без НДС. База — факт {{ base_window }}{% if v.computed_at %} · пересчитан {{ v.computed_at|date:"d.m H:i" }}{% endif %}{% if campaigns %} · кампаний маркетинга в году: {{ campaigns }}{% endif %}</div>
+            <div class="pk-bd-base-switch">
+                <span>База для правил:</span>
+                {% if locked %}<b>{{ base_window }}</b>{% else %}
+                <form method="post" action="{% url 'admin:pl_budget_do' v.pk 'base_rolling' %}">{% csrf_token %}<button class="pk-bd-base-opt{% if base_mode == 'rolling' %} pk-on{% endif %}" title="Последние 12 закрытых месяцев">последние 12 месяцев</button></form>
+                <form method="post" action="{% url 'admin:pl_budget_do' v.pk 'base_year' %}" onsubmit="return confirm('Взять базой {{ prev_year|stringformat:'d' }} год целиком? Все правила пересчитаются, ручные суммы останутся.')">{% csrf_token %}<button class="pk-bd-base-opt{% if base_mode == 'year' %} pk-on{% endif %}" title="Январь – декабрь прошлого года">{{ prev_year|stringformat:'d' }} год</button></form>
+                {% if base_mode == 'custom' %}<span class="pk-bd-base-opt pk-on">свой период</span>{% endif %}
+                {% endif %}
+            </div>
         </div>
         <div class="pk-kpi-grid">
             {% for k in kpis %}
@@ -32,10 +40,22 @@
             </form>
             {% if n_cells and not locked %}<form method="post" action="{% url 'admin:pl_budget_do' v.pk 'delete_cells' %}" onsubmit="return confirm('Удалить все ручные суммы P&amp;L ({{ n_cells }})? Их можно будет вернуть в «Истории правок».')">{% csrf_token %}<button class="pk-btn">Сбросить ручные ({{ n_cells }})</button></form>{% endif %}
             <a href="{% url 'admin:pl_budget_book' v.pk %}" class="pk-btn pk-btn-excel"><span class="material-symbols-outlined">menu_book</span>Книга бюджета, Excel</a>
-            <a href="{% url 'admin:pl_budget_xlsx_template' v.pk %}" class="pk-btn" title="Excel по подразделениям: статьи × месяцы, с текущими цифрами бюджета"><span class="material-symbols-outlined">download</span>Шаблон Excel</a>
+            <details class="pk-bd-tpl">
+                <summary class="pk-btn" title="Шаблон для подразделений{% if dept %} (сейчас — только {{ dept }}){% endif %}: факт прошлого года, проверки и сводка"><span class="material-symbols-outlined">download</span>Шаблон Excel<span class="material-symbols-outlined">expand_more</span></summary>
+                <div class="pk-bd-tpl-menu">
+                    <div class="pk-bd-tpl-head">{% if dept %}{{ dept }}{% else %}Одной книгой{% endif %}</div>
+                    <a href="{% url 'admin:pl_budget_xlsx_template' v.pk %}?vat=1{% if dept %}&amp;dept={{ dept|urlencode }}{% endif %}">с НДС</a>
+                    <a href="{% url 'admin:pl_budget_xlsx_template' v.pk %}?vat=0{% if dept %}&amp;dept={{ dept|urlencode }}{% endif %}">без НДС</a>
+                    {% if not dept %}
+                    <div class="pk-bd-tpl-head">Архив: файл на подразделение</div>
+                    <a href="{% url 'admin:pl_budget_xlsx_template' v.pk %}?vat=1&amp;zip=1">с НДС</a>
+                    <a href="{% url 'admin:pl_budget_xlsx_template' v.pk %}?vat=0&amp;zip=1">без НДС</a>
+                    {% endif %}
+                </div>
+            </details>
             {% if not locked %}<form method="post" enctype="multipart/form-data" action="{% url 'admin:pl_budget_xlsx_upload' v.pk %}" class="pk-bd-inline">{% csrf_token %}
-                <label class="pk-btn" title="Загрузить заполненный шаблон: суммы станут ручными, всё попадёт в «Историю правок»"><span class="material-symbols-outlined">upload</span>Загрузить из Excel
-                    <input type="file" name="file" accept=".xlsx" hidden onchange="this.form.submit()"></label></form>{% endif %}
+                <label class="pk-btn" title="Один или несколько заполненных файлов, или архив .zip: суммы станут ручными, всё попадёт в «Историю правок»"><span class="material-symbols-outlined">upload</span>Загрузить из Excel
+                    <input type="file" name="file" accept=".xlsx,.zip" multiple hidden onchange="this.form.submit()"></label></form>{% endif %}
             <span class="pk-bd-spacer"></span>
             {% if locked %}
                 {% if not v.is_main %}<form method="post" action="{% url 'admin:pl_budget_do' v.pk 'main' %}">{% csrf_token %}<button class="pk-btn">Сделать основным</button></form>{% endif %}

@@ -33,7 +33,7 @@ UNFOLD_SETTINGD = {
     },
     "STYLES": [
         lambda request: static("css/output.css"),
-        lambda request: static("css/cosmo.css") + "?v=97",  # сбросить кэш браузера при правках
+        lambda request: static("css/cosmo.css") + "?v=102",  # сбросить кэш браузера при правках
     ],
     "SIDEBAR": {
         "show_search": True,

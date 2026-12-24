@@ -259,17 +259,21 @@ class MarketingCampaign(models.Model):
 
 
 class CashBudgetCell(models.Model):
-    """Ручная сумма бюджета денег: статья ДДС × месяц (заменяет расчёт из P&L)."""
+    """Ручная сумма бюджета денег: подразделение × статья ДДС × месяц (заменяет расчёт из P&L).
+    Без подразделения — правка итога компании."""
 
     version = models.ForeignKey(BudgetVersion, on_delete=models.CASCADE, related_name="cash_cells")
+    department = models.ForeignKey("pl.Department", on_delete=models.CASCADE, related_name="+", null=True,
+                                   blank=True, verbose_name="Подразделение")
     cf_item = models.ForeignKey(CFItem, on_delete=models.CASCADE, related_name="+", verbose_name="Статья ДДС")
     month = models.PositiveSmallIntegerField()
     amount = models.DecimalField(max_digits=16, decimal_places=2)
+    note = models.CharField(max_length=300, blank=True, default="", verbose_name="Комментарий")
 
     class Meta:
         verbose_name = "Ручная сумма бюджета денег"
         verbose_name_plural = "Ручные суммы бюджета денег"
-        unique_together = [("version", "cf_item", "month")]
+        unique_together = [("version", "department", "cf_item", "month")]
 
 
 class BudgetEdit(models.Model):

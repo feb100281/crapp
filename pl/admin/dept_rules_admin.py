@@ -82,6 +82,7 @@ class DeptRuleAdmin(RebuildMixin, AppModelAdmin):
         return [
             path("unassigned/", self.admin_site.admin_view(self.unassigned_view), name="pl_deptrule_unassigned"),
             path("assign/", self.admin_site.admin_view(self.assign_view), name="pl_deptrule_assign"),
+            path("assign-xlsx/", self.admin_site.admin_view(self.assign_upload_view), name="pl_deptrule_assign_xlsx"),
             *super().get_urls(),
         ]
 
@@ -102,13 +103,32 @@ class DeptRuleAdmin(RebuildMixin, AppModelAdmin):
             raise PermissionDenied
         year = request.GET.get("y", "")
         mode = "pay" if request.GET.get("m") == "pay" else "cp"
+        acc = request.GET.get("acc", "")
+        every = request.GET.get("all") == "1" and bool(acc)
         # только то, что ушло в «Общие» по умолчанию; отнесённое в «Общие» правилом / вручную — осознанно
         qs = _unassigned()
         years = sorted(qs.order_by().values_list("year", flat=True).distinct())
         if year.isdigit():
             qs = qs.filter(year=int(year))
+        accounts = list(qs.values("account_code", "account_name").annotate(s=Sum("amount"), n=Count("id"))
+                        .order_by("account_code"))
+        if acc:
+            qs = (PLLine.objects.filter(source=PLSource.BANK) if every else qs).filter(account_code=acc)
+            if year.isdigit():
+                qs = qs.filter(year=int(year))
         if request.GET.get("export") == "xlsx":
             return _unassigned_xlsx(qs, year)
+        if request.GET.get("export") == "assign":
+            from core.reports.http import xlsx_response
+
+            from ..services.dept_assign import workbook
+
+            name = next((a["account_name"] for a in accounts if a["account_code"] == acc), "") or (
+                PLLine.objects.filter(account_code=acc).values_list("account_name", flat=True).first() or "")
+            title = f"Разноска: {name}" if acc else "Не распределено по подразделениям"
+            sub = (f"{year} год" if year else "весь период") + (" · все платежи статьи" if every else
+                                                                 " · без подразделения")
+            return xlsx_response(workbook(qs.order_by("date"), title, sub), f"{title} {sub}")
         total = qs.aggregate(s=Sum("amount"), n=Count("id"))
         ctx = {
             **self.admin_site.each_context(request),
@@ -122,11 +142,18 @@ class DeptRuleAdmin(RebuildMixin, AppModelAdmin):
             "limit": LIMIT,
             "departments": _departments(),
             "can_edit": _can_edit(request),
-            "xlsx_url": "?" + urlencode({**({"y": year} if year else {}), "export": "xlsx"}),
+            "xlsx_url": "?" + urlencode({**({"y": year} if year else {}), **({"acc": acc} if acc else {}),
+                                         **({"all": "1"} if every else {}), "export": "xlsx"}),
+            "assign_xlsx_url": "?" + urlencode({**({"y": year} if year else {}), **({"acc": acc} if acc else {}),
+                                                **({"all": "1"} if every else {}), "export": "assign"}),
+            "assign_upload_url": reverse("admin:pl_deptrule_assign_xlsx"),
+            "accounts": [{**a, "cell": money_cell(a["s"], signed=True)} for a in accounts],
+            "acc": acc, "every": every,
             "rules_url": reverse("admin:pl_deptrule_changelist"),
             "assign_url": reverse("admin:pl_deptrule_assign"),
             "set_dept_url": reverse("admin:pl_plline_set_dept"),
-            "q_year": urlencode({"y": year}) if year else "",
+            "q_year": urlencode({**({"y": year} if year else {}), **({"acc": acc} if acc else {}),
+                                 **({"all": "1"} if every else {})}),
         }
         if mode == "pay":
             rows = list(qs.order_by("amount")[:LIMIT])
@@ -148,6 +175,38 @@ class DeptRuleAdmin(RebuildMixin, AppModelAdmin):
                 g["cell"] = money_cell(g["s"], signed=True)
             ctx["groups"] = groups
         return TemplateResponse(request, "pl/unassigned.html", ctx)
+
+    def assign_upload_view(self, request):
+        """Заполненный «Excel для разноски» → ручной выбор подразделения для платежей."""
+        from django.contrib import messages
+        from django.shortcuts import redirect
+
+        from ..services.dept_assign import load
+        from .report_admin import _can_edit
+
+        if request.method != "POST" or not _can_edit(request):
+            raise PermissionDenied
+        back = redirect(request.META.get("HTTP_REFERER") or reverse("admin:pl_deptrule_unassigned"))
+        f = request.FILES.get("file")
+        if not f:
+            messages.warning(request, "Выберите файл")
+            return back
+        try:
+            st = load(f.read())
+        except ValueError as e:
+            messages.error(request, str(e))
+            return back
+        except Exception:  # noqa: BLE001 — битый файл
+            messages.error(request, "Не удалось прочитать файл — сохраните его как .xlsx и загрузите снова")
+            return back
+        if st["groups"]:
+            messages.success(request, f"Разнесено строк: {st['groups']}, платежей: {st['payments']}; "
+                                      f"в P&L обновлено строк: {st['changed']}. Подразделения в отчёте ДДС тоже обновлены.")
+        else:
+            messages.info(request, "В файле не выбрано ни одного подразделения")
+        if st["unknown"]:
+            messages.warning(request, "Не найдены подразделения: " + ", ".join(st["unknown"]))
+        return back
 
     def assign_view(self, request):
         """Строка контроля «статья × контрагент» → правило подразделения; строка исчезает."""

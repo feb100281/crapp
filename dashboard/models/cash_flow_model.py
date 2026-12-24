@@ -17,6 +17,7 @@ class CashFlow(models.Model):
     month = models.IntegerField(verbose_name="Месяц")
     period = models.CharField(max_length=7, verbose_name="Период")
 
+    department = models.CharField(max_length=100, null=True, verbose_name="Подразделение")
     ba_id = models.IntegerField(null=True, verbose_name="ID счёта")
     ba_number = models.CharField(max_length=32, null=True, verbose_name="Номер счёта")
     account_name = models.CharField(max_length=200, null=True, verbose_name="Счёт")

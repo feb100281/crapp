@@ -861,6 +861,12 @@ def build(log=print) -> dict:
     alloc_rows, al = allocate(rows, mart, depts)
     rows += alloc_rows
     PLLine.objects.bulk_create(rows, batch_size=5000)
+    try:                                         # те же подразделения — в отчёт ДДС
+        from .cf_dept import refresh as refresh_dept
+
+        refresh_dept()
+    except Exception:  # noqa: BLE001 — витрина ДДС ещё не собрана
+        pass
     return {"sales": dict(s), "payroll": dict(p), "bank": dict(b), "accruals": dict(a), "depr": dict(dp),
             "alloc": dict(al),
             "rows": len(rows)}

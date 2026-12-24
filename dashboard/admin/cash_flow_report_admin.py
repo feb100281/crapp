@@ -33,7 +33,8 @@ from ..models import CashBalanceDay, CashFlow, CpAudit
 from ..services import dds_book
 from .common import DashboardAdmin, chart, kpi, money, money_cell, stale_status
 
-ACCOUNT_FILTERS = (("bank_name", "Банк"), ("account_name", "Счёт"), ("currency", "Валюта"))
+ACCOUNT_FILTERS = (("bank_name", "Банк"), ("account_name", "Счёт"), ("currency", "Валюта"),
+                   ("department", "Подразделение"))
 
 MONTHS = ["янв", "фев", "мар", "апр", "май", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"]
 QUARTERS = ["I кв.", "II кв.", "III кв.", "IV кв."]
@@ -187,7 +188,9 @@ def _attach_cash_links(rows) -> None:
 KIND_LABELS = {"KBK": "КБК", "BA": "Счёт", "CP": "Контрагент", "IC": "Свои счета"}
 
 ALL = "all"      # ?y=all — весь период
-MODES = (("m", "Месяцы"), ("q", "Кварталы"), ("y", "Годы"))
+MODES = (("m", "Месяцы"), ("q", "Кварталы"), ("y", "Годы"), ("dep", "Подразделения"))
+DEP = "dep:"                       # корзина-подразделение в адресе: dep:РигаМолл, dep: — без подразделения
+NO_DEPT = "Без подразделения"
 
 # вид строки отчёта → уровень заливки в Excel
 XLSX_LEVELS = {"balance": "band", "activity": 1, "unalloc": "warn", "direction": 2,
@@ -251,6 +254,9 @@ def _bucket_code(mode: str, bucket: tuple) -> str:
 
 def _bucket_filter(code: str) -> dict:
     """Код корзины из адреса → фильтр по витрине."""
+    if code.startswith(DEP):
+        name = code[len(DEP):]
+        return {"department": name} if name else {"department__isnull": True}
     if code.count("-") == 2:
         return {"date": code}
     year, _, part = code.partition("-")
@@ -264,6 +270,8 @@ def _bucket_filter(code: str) -> dict:
 
 
 def _bucket_title(code: str) -> str:
+    if code.startswith(DEP):
+        return code[len(DEP):] or NO_DEPT
     if code.count("-") == 2:
         y, m, d = code.split("-")
         return f"{d}.{m}.{y}"
@@ -363,7 +371,7 @@ class CashFlowReportAdmin(DashboardAdmin):
         bar = []
         for field, title in ACCOUNT_FILTERS:
             values = (
-                CashFlow.objects.exclude(**{f"{field}__isnull": True})
+                CashFlow.objects.exclude(**{f"{field}__isnull": True}).exclude(**{field: ""})
                 .order_by(field).values_list(field, flat=True).distinct()
             )
             bar.append({"name": field, "title": title, "values": list(values), "value": flt.get(field, "")})
@@ -375,9 +383,19 @@ class CashFlowReportAdmin(DashboardAdmin):
         if not periods:
             return {"empty": True}
 
-        # колонки: корзины (месяц / квартал / год); развёрнутый месяц — ещё и его дни
-        buckets = _bucket_range(mode, _bucket_of(mode, *periods[0]), _bucket_of(mode, *periods[-1]))
-        labels = [_bucket_label(mode, b, with_year=year is None) for b in buckets]
+        # колонки: корзины (месяц / квартал / год / подразделение); развёрнутый месяц — ещё и его дни
+        dep_mode = mode == "dep"
+        if dep_mode:
+            from pl.models import Department
+
+            used = set(scope.exclude(source="OPENING").order_by().values_list("department", flat=True).distinct())
+            order = list(Department.objects.order_by("sort", "name").values_list("name", flat=True))
+            names = [d for d in order if d in used] + sorted(d for d in used if d and d not in order)
+            buckets = [(periods[-1][0], d) for d in names] + ([(periods[-1][0], None)] if None in used else [])
+            labels = [b[1] or NO_DEPT for b in buckets]
+        else:
+            buckets = _bucket_range(mode, _bucket_of(mode, *periods[0]), _bucket_of(mode, *periods[-1]))
+            labels = [_bucket_label(mode, b, with_year=year is None) for b in buckets]
         flows = scope.exclude(source="OPENING")
         day_list = defaultdict(list)
         if days:
@@ -388,7 +406,7 @@ class CashFlowReportAdmin(DashboardAdmin):
         here = {**flt, "y": ALL if year is None else year, "mode": mode}
         columns, col, day_col = [], {}, {}
         for b, label in zip(buckets, labels):
-            code = _bucket_code(mode, b)
+            code = DEP + (b[1] or "") if dep_mode else _bucket_code(mode, b)
             is_open = mode == "m" and code in days
             toggle = ""
             if mode == "m":
@@ -396,7 +414,8 @@ class CashFlowReportAdmin(DashboardAdmin):
                 toggle = ("?" + urlencode({**here, **({"d": ",".join(rest)} if rest else {}), "f": code})
                           + "#dds")
             col[b] = len(columns)
-            columns.append({"kind": "month" if mode == "m" else "bucket", "label": label, "code": code,
+            columns.append({"kind": "month" if mode == "m" else ("dept" if dep_mode else "bucket"),
+                            "label": label, "code": code,
                             "open": is_open, "toggle": toggle, "bucket": b})
             for d in day_list.get(b, ()) if is_open else ():
                 day_col[d] = len(columns)
@@ -405,6 +424,8 @@ class CashFlowReportAdmin(DashboardAdmin):
         main = [i for i, c in enumerate(columns) if c["kind"] != "day"]
 
         def index(row) -> int | None:
+            if dep_mode:
+                return col.get((periods[-1][0], row.get("department")))
             return col.get(_bucket_of(mode, row["year"], row["month"]))
 
         def vec():
@@ -416,7 +437,7 @@ class CashFlowReportAdmin(DashboardAdmin):
         rows = (
             scope.exclude(source="OPENING")
             .values("activity", "direction", "article_code", "article_name", "cf_code", "cf_name",
-                    "year", "month")
+                    *(["department"] if dep_mode else ["year", "month"]))
             .annotate(s=Sum("amount_rub"))
             .order_by()
         )
@@ -453,11 +474,11 @@ class CashFlowReportAdmin(DashboardAdmin):
 
         # остатки: до начала периода + ввод остатков новых счетов в периоде
         before = 0
-        if year is not None:
+        if year is not None and not dep_mode:
             before = base.filter(year__lt=year).aggregate(s=Sum("amount_rub"))["s"] or 0
         opening_in = defaultdict(float)
         for r in (scope.filter(source="OPENING").values("year", "month", "date")
-                  .annotate(s=Sum("amount_rub")).order_by()):
+                  .annotate(s=Sum("amount_rub")).order_by()) if not dep_mode else ():
             i = index(r)
             if i is not None:
                 opening_in[i] += r["s"] or 0
@@ -515,7 +536,9 @@ class CashFlowReportAdmin(DashboardAdmin):
                 "total_value": sum(main_only(values)) if total is None else total,
             })
 
-        add("balance", "Остаток на начало", opening, total=opening[first_col])
+        by_dept = bool(flt.get("department")) or dep_mode     # у подразделения нет своего остатка денег
+        if not by_dept:
+            add("balance", "Остаток на начало", opening, total=opening[first_col])
 
         for act, act_name in ACTIVITIES:
             a = data.get(("A", act))
@@ -552,7 +575,8 @@ class CashFlowReportAdmin(DashboardAdmin):
             add("fx", "Курсовые разницы", fx, drill={"act": FX_ACTIVITY})
 
         add("net", "Чистый денежный поток", net)
-        add("balance", "Остаток на конец", closing, total=closing[last_col])
+        if not by_dept:
+            add("balance", "Остаток на конец", closing, total=closing[last_col])
 
         # --- шапка ---
         inflow = sum(sum(main_only(v)) for k, v in data.items() if k[0] == "D" and k[2] == 1)
@@ -563,9 +587,14 @@ class CashFlowReportAdmin(DashboardAdmin):
         total_net = sum(main_only(net))
         opening_total, closing_total = opening[first_col], closing[last_col]
 
-        period = f"{labels[0]} — {labels[-1]}" if n > 1 else labels[0]
         last_year = buckets[-1][0]
-        period_name = (f"{buckets[0][0]}–{last_year}" if buckets[0][0] != last_year else str(last_year))
+        if dep_mode:
+            first_year = periods[0][0]
+            period_name = f"{first_year}–{last_year}" if first_year != last_year else str(last_year)
+            period = "по подразделениям · " + ("весь период" if year is None else f"{year} год")
+        else:
+            period = f"{labels[0]} — {labels[-1]}" if n > 1 else labels[0]
+            period_name = (f"{buckets[0][0]}–{last_year}" if buckets[0][0] != last_year else str(last_year))
         last_day = (CashBalanceDay.objects.filter(date__lte=f"{last_year}-12-31")
                     .aggregate(d=Max("date"))["d"])
 
@@ -618,8 +647,8 @@ class CashFlowReportAdmin(DashboardAdmin):
                 "kicker": f"Движение денежных средств · {'весь период ' if year is None else ''}{period_name}",
                 "title": f"{money(total_net, signed=True)} ₽",
                 "accent": "чистый поток",
-                "sub": f"{period} · {' · '.join(flt.values()) or 'все счета'} · "
-                       f"остаток {money(opening_total)} → {money(closing_total)} ₽",
+                "sub": f"{period} · {' · '.join(flt.values()) or 'все счета'}"
+                       + ("" if by_dept else f" · остаток {money(opening_total)} → {money(closing_total)} ₽"),
             },
             "kpis": [
                 kpi("Поступления", inflow, "все деятельности", tone="pos"),
@@ -627,7 +656,7 @@ class CashFlowReportAdmin(DashboardAdmin):
                 kpi("Операционный поток", operating, "чистый", signed=True),
                 {"label": "Не разнесено", "value": f"{100 * unalloc / turnover:.1f} %" if turnover else "—",
                  "sub": f"{money(unalloc)} ₽ оборота", "tone": "neg" if unalloc else "plain"},
-                kpi("Остаток на конец", closing_total, f"на конец {labels[-1]}", tone="plain"),
+                *([] if by_dept else [kpi("Остаток на конец", closing_total, f"на конец {labels[-1]}", tone="plain")]),
             ],
             "charts": [
                 {
@@ -647,7 +676,9 @@ class CashFlowReportAdmin(DashboardAdmin):
                 },
             ],
         }
-        if last_day:
+        if by_dept:
+            dash["charts"] = dash["charts"][:1]
+        if last_day and not by_dept:
             dash["status"] = stale_status(last_day, flt, closing_total)
 
         return {
@@ -833,7 +864,7 @@ class CashFlowReportAdmin(DashboardAdmin):
         qs = CashFlow.objects.filter(**_filters(request)).exclude(source="OPENING")
         if bucket:
             qs = qs.filter(**_bucket_filter(bucket))
-        elif g.get("y") != ALL:
+        if (not bucket or bucket.startswith(DEP)) and g.get("y") not in (ALL, None, ""):
             qs = qs.filter(year=int(g["y"]))
         if g.get("act"):
             qs = qs.filter(activity=int(g["act"]))
@@ -845,7 +876,9 @@ class CashFlowReportAdmin(DashboardAdmin):
         if g.get("cf"):
             qs = qs.filter(cf_code=g["cf"])
 
-        if bucket:
+        if bucket.startswith(DEP):
+            period = _bucket_title(bucket) + " · " + ("весь период" if g.get("y") == ALL else f"{g['y']} год")
+        elif bucket:
             period = _bucket_title(bucket)
         else:
             period = "весь период" if g.get("y") == ALL else f"{g['y']} год"

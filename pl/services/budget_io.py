@@ -37,7 +37,12 @@ def template(v: BudgetVersion) -> bytes:
     from core.reports.xlsx import Book, Col, Row
 
     accs = _accounts(v)
+    from datetime import date
+
+    from django.db.models import Q
+
     depts = (Department.objects.filter(pk__in=BudgetLine.objects.filter(version=v).values("department"))
+             .filter(Q(closed_on=None) | Q(closed_on__gte=date(v.year, 1, 1)))      # закрытые до года — без листа
              .order_by("sort", "name"))
     cur = defaultdict(float)                     # (отдел, код, месяц) → сумма, расходы — плюсом
     for d, code, m, s in (BudgetValue.objects.filter(version=v, source="PLAN")
@@ -83,9 +88,13 @@ def load(v: BudgetVersion, data: bytes, user: str) -> dict:
 
     from ..models import BudgetEdit
 
+    from . import budget_pl_io
+
     wb = load_workbook(BytesIO(data), data_only=True)
-    if MAP_SHEET not in wb.sheetnames:
-        raise ValueError("Это не шаблон бюджета: скачайте шаблон кнопкой «Шаблон Excel»")
+    if budget_pl_io.is_template(wb):
+        return budget_pl_io.load(v, wb, user)
+    if MAP_SHEET not in wb.sheetnames or wb[MAP_SHEET].cell(2, 1).value == CASH_TAG:
+        raise ValueError("Это не шаблон бюджета P&L: скачайте шаблон кнопкой «Шаблон Excel» на странице P&L")
     ms = wb[MAP_SHEET]
     if ms.cell(1, 2).value not in (v.pk, str(v.pk)):
         raise ValueError("Шаблон от другого бюджета или сценария — скачайте шаблон этого сценария")
@@ -128,3 +137,34 @@ def load(v: BudgetVersion, data: bytes, user: str) -> dict:
                 changed += 1
     BudgetEdit.objects.bulk_create(edits, batch_size=500)
     return {"changed": changed, "sheets": sheets}
+
+
+# ----------------------------------------------------------------------
+# Бюджет денег (ДДС): одна таблица по статьям ДДС, компания целиком
+
+CASH_TAG = "cash"
+
+
+def _cash_items():
+    """Статьи ДДС без внутригрупповых — дерево: деятельность → направление → статья → подстатья."""
+    from treasury.models.cf_item_model import CFItem
+
+    items = list(CFItem.objects.filter(is_active=True, activity__in=[1, 2, 3]).select_related("parent")
+                 .order_by("activity", "direction", "code"))
+    kids = defaultdict(list)
+    for it in items:
+        if it.parent_id:
+            kids[it.parent_id].append(it)
+    return items, kids
+
+
+def cash_template(v: BudgetVersion, dept: str | None = None) -> bytes:
+    from .budget_cash_io import template as _t
+
+    return _t(v, dept)
+
+
+def cash_load(v: BudgetVersion, data: bytes, user: str) -> dict:
+    from .budget_cash_io import load as _l
+
+    return _l(v, data, user)

@@ -5,7 +5,7 @@ Excel-книга со сводной таблицей ДДС (нативная �
 Кэш сводной не хранится (saveData=0, refreshOnLoad=1): Excel строит её при
 открытии. Книга собирается целиком из XML — без шаблона, сохранённого в Excel.
 
-Фильтры отчёта: Банк, Банк / касса. Строки: деятельность → направление →
+Фильтры отчёта: Банк, Банк / касса, Подразделение. Строки: деятельность → направление →
 статья → подстатья → контрагент. Колонки: год → месяц (свёрнуты до года).
 """
 
@@ -39,6 +39,7 @@ FIELDS = [
     Field("Месяц", width=12, axis="col"),
     Field("Банк", width=26, axis="page"),
     Field("Банк / касса", width=34, axis="page"),
+    Field("Подразделение", width=24, axis="page"),
     Field("Валюта", width=8),
     Field("Деятельность", width=30, axis="row"),
     Field("Направление", width=16, axis="row"),
@@ -75,10 +76,10 @@ def rows_from(qs):
     """Строки витрины dashboard_cash_flow → строки листа «Данные» (порядок FIELDS)."""
     cols = ("date", "bank_name", "account_name", "currency", "activity", "activity_name",
             "direction", "direction_name", "article_code", "article_name", "cf_code", "cf_name",
-            "cp_name", "inn", "description", "amount_rub", "amount_cur", "source")
+            "cp_name", "inn", "description", "amount_rub", "amount_cur", "source", "department")
     for r in qs.exclude(source="OPENING").order_by("date", "id").values_list(*cols):
         (d, bank, account, cur, act, act_name, dirn, dir_name, a_code, a_name, c_code, c_name,
-         cp, inn, descr, rub, amount_cur, source) = r
+         cp, inn, descr, rub, amount_cur, source, dept) = r
         act_name = (act_name or "").strip() or "Не разнесено"
         if act is None or act_name == "Не разнесено":
             act = 9
@@ -88,6 +89,7 @@ def rows_from(qs):
             f"{d.month:02d}. {MONTHS[d.month - 1]}",
             bank or "—",
             account or "—",
+            dept or "Без подразделения",
             cur or "",
             f"{act} · {act_name}",
             f"{dirn} · {dir_name}" if dirn else (dir_name or "—"),

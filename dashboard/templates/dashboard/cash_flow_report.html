@@ -48,7 +48,7 @@
                         x-on:click="Object.keys(open).forEach(k => open[k] = true)">Развернуть всё</button>
                 <button type="button" class="pk-seg-item"
                         x-on:click="Object.keys(open).forEach(k => open[k] = !/r/.test(k))">Свернуть статьи</button>
-                <span class="pk-cf-hint">Клик по месяцу в шапке — дни · клик по сумме — операции</span>
+                <span class="pk-cf-hint">{% if mode == "dep" %}Подразделения — по правилам P&amp;L · клик по сумме — операции{% else %}Клик по месяцу в шапке — дни · клик по сумме — операции{% endif %}</span>
                 {% if days_open %}<a href="{{ days_reset }}" class="pk-seg-item">Свернуть все дни</a>{% endif %}
                 <div class="pk-dl" x-data="{ dl: false }" x-on:click.outside="dl = false" x-on:keydown.escape="dl = false">
                     <button type="button" class="pk-btn pk-btn-excel" x-on:click="dl = !dl">Скачать<span class="pk-dl-arrow">▾</span></button>

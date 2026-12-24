@@ -168,7 +168,21 @@ def default_rule(acc: GLAccount, present: int) -> dict:
         return {"method": M.DEPR}
     if code.startswith("2501"):                     # курсовые
         return {"method": M.ZERO}
-    return {"method": M.LY if present >= 9 else M.AVG}
+    # почти каждый месяц или разовые (1–2 месяца за базу) — по месяцам как в базе, иначе среднее
+    return {"method": M.LY if present >= 9 or present <= ONE_OFF else M.AVG}
+
+
+ONE_OFF = 2                 # платежей в месяцах базы — разовая статья
+
+
+def fix_oneoffs(v: BudgetVersion) -> int:
+    """Разовые статьи на «среднем» без своих параметров → «как в базе по месяцам» (сумма в том же месяце)."""
+    base = Base(v)
+    ids = [l.pk for l in v.lines.filter(method=M.AVG, pct__isnull=True, amount__isnull=True)
+           .select_related("department", "account")
+           if 0 < len(base.present[(l.department.name, l.account.code)]) <= ONE_OFF]
+    BudgetLine.objects.filter(pk__in=ids).update(method=M.LY)
+    return len(ids)
 
 
 def create_version(year: int, name: str = "Базовый") -> BudgetVersion:
@@ -185,9 +199,12 @@ def generate_lines(v: BudgetVersion, replace: bool = False) -> int:
     depts = {d.name: d for d in Department.objects.all()}
     have = {(l.department_id, l.account_id) for l in v.lines.all()}
     new = []
+    year_start = date(v.year, 1, 1)
     for (dept, code), vals in base.data.items():
         if abs(sum(vals)) < 1000 or dept not in depts or code not in base.accounts:
             continue
+        if depts[dept].closed_on and depts[dept].closed_on < year_start:
+            continue                            # магазин закрыт до начала года бюджета
         acc, d = base.accounts[code], depts[dept]
         if (d.pk, acc.pk) in have:
             continue
@@ -526,12 +543,18 @@ def compute(v: BudgetVersion) -> dict:
     e.run()
     mart = Mart()
     rows = []
+    # закрытые магазины: после месяца закрытия — без плана
+    last = {}
+    for name, closed in Department.objects.exclude(closed_on=None).values_list("name", "closed_on"):
+        last[name] = 0 if closed.year < v.year else (12 if closed.year > v.year else closed.month)
     for (dept, code), vals in e.plan.items():
         acc = mart.accounts.get(code)
         if acc is None:
             continue
         for m, amt in enumerate(vals, start=1):
             man = (dept, code, m) in e.manual
+            if dept in last and m > last[dept]:
+                continue
             if not round(amt, 2) and not man:
                 continue
             f = mart._fields(date(v.year, m, 1), dept, acc)

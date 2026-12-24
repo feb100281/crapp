@@ -128,6 +128,12 @@ def build(log=print) -> dict:
 
     refresh_cp_audit()
     log("     витрина dashboard_cp_audit обновлена")
+    try:
+        from pl.services.cf_dept import refresh as refresh_dept
+
+        refresh_dept(log)
+    except Exception as e:  # noqa: BLE001 — справочники P&L ещё не заведены
+        log(f"     подразделения в ДДС не проставлены: {e}")
 
     log(f"     → {out_dir}")
     return {"days": days, "no_rate": no_rate, "bad": bad, "rows": rows,

@@ -143,6 +143,8 @@ class BudgetVersionAdmin(AppModelAdmin):
             path("<int:pk>/book/", v(self.book_view), name="pl_budget_book"),
             path("<int:pk>/xlsx-template/", v(self.xlsx_template_view), name="pl_budget_xlsx_template"),
             path("<int:pk>/xlsx-upload/", v(self.xlsx_upload_view), name="pl_budget_xlsx_upload"),
+            path("<int:pk>/cash/xlsx-template/", v(self.cash_xlsx_template_view), name="pl_budget_cash_xlsx_template"),
+            path("<int:pk>/cash/xlsx-upload/", v(self.cash_xlsx_upload_view), name="pl_budget_cash_xlsx_upload"),
             *super().get_urls(),
         ]
 
@@ -243,6 +245,9 @@ class BudgetVersionAdmin(AppModelAdmin):
             "title": f"Бюджет {v}", "opts": self.model._meta, "v": v, "g": g, "rows": g["rows"],
             "open_state": json.dumps(g["open_state"]), "kpis": kpis, "months": MONTHS,
             "dept": dept, "depts": depts, "alloc": alloc, "unit": unit, "base_window": base_window,
+            "base_mode": ("year" if (v.base_from, v.base_to) == (date(v.year - 1, 1, 1), date(v.year - 1, 12, 1))
+                          else "rolling" if (v.base_from, v.base_to) == eng.default_window() else "custom"),
+            "prev_year": v.year - 1,
             "versions": BudgetVersion.objects.filter(year=v.year), "locked": v.locked,
             "q_dept": urlencode({k: x for k, x in q.items() if k != "dept"}),
             "q_alloc": urlencode({k: x for k, x in q.items() if k != "alloc"}),
@@ -297,43 +302,132 @@ class BudgetVersionAdmin(AppModelAdmin):
         return redirect(request.META.get("HTTP_REFERER") or reverse("admin:pl_budget_edit", args=[pk]))
 
     def xlsx_template_view(self, request, pk):
+        """Шаблон P&L: одной книгой или архивом — файл на каждое подразделение."""
+        import zipfile
+        from io import BytesIO
+
+        from django.utils.http import content_disposition_header
+
+        from core.reports.http import xlsx_response
+
+        from ..services import budget_pl_io
+
+        v = get_object_or_404(BudgetVersion, pk=pk)
+        vat = request.GET.get("vat") != "0"
+        dept = request.GET.get("dept") or None
+        mode = "с НДС" if vat else "без НДС"
+        if request.GET.get("zip") and not dept:
+            buf = BytesIO()
+            with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+                for d in budget_pl_io.depts(v):
+                    safe = "".join(ch if ch not in '\\/:*?"<>|' else " " for ch in d)
+                    z.writestr(f"Бюджет P&L {v.year} — {safe} ({mode}).xlsx", budget_pl_io.template(v, vat, d))
+            resp = HttpResponse(buf.getvalue(), content_type="application/zip")
+            resp["Content-Disposition"] = content_disposition_header(
+                True, f"Бюджет P&L {v.year} {v.name} — по подразделениям ({mode}).zip")
+            return resp
+        name = f"Бюджет P&L {v.year} {v.name} — {dept or 'шаблон'} ({mode})"
+        return xlsx_response(budget_pl_io.template(v, vat, dept), name)
+
+    def xlsx_upload_view(self, request, pk):
+        """Загрузка шаблонов: один или несколько .xlsx, или .zip с файлами подразделений."""
+        import zipfile
+        from io import BytesIO
+
+        from django.contrib import messages
+
+        from ..services import budget_io
+        from ..services.pulse import plural
+
+        v = get_object_or_404(BudgetVersion, pk=pk)
+        self._guard(request, v)
+        back = redirect(reverse("admin:pl_budget_edit", args=[v.pk]))
+        files = request.FILES.getlist("file")
+        if request.method != "POST" or not files:
+            messages.warning(request, "Выберите файл шаблона")
+            return back
+        books = []                                   # (имя, байты)
+        for f in files:
+            data = f.read()
+            if f.name.lower().endswith(".zip"):
+                try:
+                    with zipfile.ZipFile(BytesIO(data)) as z:
+                        books += [(n.rsplit("/", 1)[-1], z.read(n)) for n in z.namelist()
+                                  if n.lower().endswith(".xlsx") and not n.rsplit("/", 1)[-1].startswith(("~$", "."))]
+                except zipfile.BadZipFile:
+                    messages.error(request, f"{f.name}: архив не открывается")
+            else:
+                books.append((f.name, data))
+        total, by_dept, vat_modes, errors = 0, {}, set(), []
+        for name, data in books:
+            try:
+                st = budget_io.load(v, data, request.user.get_username())
+            except ValueError as e:
+                errors.append(f"{name}: {e}")
+                continue
+            except Exception:  # noqa: BLE001 — битый файл
+                errors.append(f"{name}: не удалось прочитать — сохраните как .xlsx")
+                continue
+            total += st["changed"]
+            for d, c in (st.get("by_dept") or {}).items():
+                by_dept[d] = by_dept.get(d, 0) + c
+            if "vat" in st:
+                vat_modes.add(st["vat"])
+        for e in errors:
+            messages.error(request, e)
+        if total:
+            eng.compute(v)
+            parts = ", ".join(f"{d} — {c}" for d, c in by_dept.items() if c)
+            note = "суммы с НДС пересчитаны без НДС" if True in vat_modes else "без НДС"
+            messages.success(request, f"Загружено: {total} {plural(total, 'сумма', 'суммы', 'сумм')} "
+                                      f"из {len(books)} {plural(len(books), 'файла', 'файлов', 'файлов')}"
+                                      + (f" ({parts}; {note})" if parts else "")
+                                      + ". Все изменения — в «Истории правок», их можно откатить.")
+            untouched = [d for d, c in by_dept.items() if not c]
+            if untouched:
+                messages.info(request, "Без изменений: " + ", ".join(untouched))
+        elif not errors:
+            messages.info(request, "Изменений нет: суммы в файлах совпадают с бюджетом")
+        return back
+
+    def cash_xlsx_template_view(self, request, pk):
         from core.reports.http import xlsx_response
 
         from ..services import budget_io
 
         v = get_object_or_404(BudgetVersion, pk=pk)
-        return xlsx_response(budget_io.template(v), f"Бюджет {v.year} {v.name} — шаблон")
+        dept = request.GET.get("dept") or None
+        name = f"Бюджет денег {v.year} {v.name} — " + (dept or "шаблон для подразделений")
+        return xlsx_response(budget_io.cash_template(v, dept), name)
 
-    def xlsx_upload_view(self, request, pk):
+    def cash_xlsx_upload_view(self, request, pk):
         from django.contrib import messages
 
         from ..services import budget_io
+        from ..services.pulse import plural
 
         v = get_object_or_404(BudgetVersion, pk=pk)
         self._guard(request, v)
-        back = redirect(reverse("admin:pl_budget_edit", args=[v.pk]))
+        back = redirect(reverse("admin:pl_budget_cash", args=[v.pk]))
         f = request.FILES.get("file")
         if request.method != "POST" or not f:
             messages.warning(request, "Выберите файл шаблона")
             return back
         try:
-            st = budget_io.load(v, f.read(), request.user.get_username())
+            st = budget_io.cash_load(v, f.read(), request.user.get_username())
         except ValueError as e:
             messages.error(request, str(e))
             return back
-        except Exception:  # noqa: BLE001 — битый файл
+        except Exception:  # noqa: BLE001
             messages.error(request, "Не удалось прочитать файл — сохраните его как .xlsx и загрузите снова")
             return back
-        if st["changed"]:
-            eng.compute(v)
-            from ..services.pulse import plural
-
-            n = st["changed"]
-            messages.success(request, f"Загружено: {n} {plural(n, 'сумма', 'суммы', 'сумм')} "
-                                      f"(листов подразделений: {st['sheets']}). "
+        n = st["changed"]
+        if n:
+            parts = ", ".join(f"{d} — {k}" for d, k in st.get("by_dept", {}).items() if k)
+            messages.success(request, f"Загружено: {n} {plural(n, 'сумма', 'суммы', 'сумм')} ({parts}). "
                                       "Все изменения — в «Истории правок», их можно откатить.")
         else:
-            messages.info(request, "Изменений нет: суммы в файле совпадают с бюджетом")
+            messages.info(request, "Изменений нет: суммы в файле совпадают с бюджетом денег")
         return back
 
     def cell_view(self, request, pk):
@@ -465,11 +559,31 @@ class BudgetVersionAdmin(AppModelAdmin):
         if what == "recalc":
             eng.compute(v)
             messages.success(request, "Бюджет пересчитан по свежему факту и календарю маркетинга")
+        elif what in ("base_rolling", "base_year"):
+            self._guard(request, v)
+            if what == "base_year":
+                lo, hi = date(v.year - 1, 1, 1), date(v.year - 1, 12, 1)
+            else:
+                lo, hi = eng.default_window()
+            v.base_from, v.base_to = lo, hi
+            v.save(update_fields=["base_from", "base_to"])
+            added, fixed = eng.generate_lines(v), eng.fix_oneoffs(v)
+            eng.compute(v)
+            msg = f"База — {eng.base_window_text(v)}, бюджет пересчитан. Ручные суммы не тронуты."
+            if added:
+                msg += f" Новых статей из факта: {added}."
+            if fixed:
+                msg += f" Разовых статей переведено на «как в базе по месяцам»: {fixed}."
+            last = eng.default_window()[1]
+            if hi > last:
+                msg += f" Внимание: месяцы после {MONTHS[last.month - 1].lower()} {last.year} ещё не закрыты — в базе они неполные."
+            messages.success(request, msg)
         elif what == "regen":
             self._guard(request, v)
-            n = eng.generate_lines(v)
+            n, fixed = eng.generate_lines(v), eng.fix_oneoffs(v)
             eng.compute(v)
-            messages.success(request, f"Добавлено правил для новых строк факта: {n}")
+            messages.success(request, f"Добавлено правил для новых строк факта: {n}"
+                                      + (f"; разовых статей — по месяцам как в базе: {fixed}" if fixed else ""))
         elif what == "approve":
             v.status, v.approved_at = BudgetStatus.APPROVED, timezone.now()
             if request.POST.get("main") or not BudgetVersion.objects.filter(year=v.year, is_main=True).exclude(pk=v.pk):
@@ -494,8 +608,9 @@ class BudgetVersionAdmin(AppModelAdmin):
             return redirect(reverse("admin:pl_budget_edit", args=[nv.pk]))
         elif what == "delete_cash_cells":
             self._guard(request, v)
-            gone = [{"cf": c.cf_item.code, "month": c.month, "amount": _amt(c.amount)}
-                    for c in v.cash_cells.select_related("cf_item")]
+            gone = [{"cf": c.cf_item.code, "month": c.month, "amount": _amt(c.amount),
+                     "dept": c.department.name if c.department_id else ""}
+                    for c in v.cash_cells.select_related("cf_item", "department")]
             n = len(gone)
             v.cash_cells.all().delete()
             if n:
@@ -548,8 +663,14 @@ class BudgetVersionAdmin(AppModelAdmin):
     def cash_view(self, request, pk):
         from ..services.budget_cash import cash_budget
 
+        from ..services.budget_cash import cash_depts
+
         v = get_object_or_404(BudgetVersion, pk=pk)
-        cb = cash_budget(v)
+        depts = cash_depts(v)
+        dept = request.GET.get("dept") or ""
+        if dept not in depts:
+            dept = ""
+        cb = cash_budget(v, dept or None)
 
         def fmt(vals):
             return [{"v": money(x) if round(x) else "", "neg": round(x) < 0} for x in vals]
@@ -585,8 +706,14 @@ class BudgetVersionAdmin(AppModelAdmin):
              "sub": f"конец {MONTHS[cb['low']]} — {'кассовый разрыв' if cb['low_value'] < 0 else 'запас прочности'}",
              "tone": "plain" if cb["low_value"] >= 0 else "neg"},
         ]
+        if dept:                                 # у подразделения нет своего остатка денег
+            kpis = [kpis[1],
+                    {"label": "Поступления", "value": money(cb["inflow"]), "sub": "за год", "tone": "plain"},
+                    {"label": "Платежи", "value": money(-cb["outflow"]), "sub": "за год", "tone": "plain"},
+                    {"label": "Ручных сумм", "value": str(len(manual)), "sub": "из Excel или вручную", "tone": "plain"}]
         explain = [{**e, "total_v": money(e["total"])} for e in cb["explain"]]
         return TemplateResponse(request, "pl/budget/cash.html", {
+            "depts": depts, "dept": dept,
             **self.admin_site.each_context(request), "title": f"Бюджет денег {v}", "opts": self.model._meta,
             "v": v, "cb": cb, "rows": rows, "bal": bal, "bal_open": bal_open, "free": free,
             "open_state": json.dumps(cb["open_state"]), "n_manual": len(manual), "net": fmt(cb["net"]), "net_total": money(sum(cb["net"])),
@@ -610,6 +737,7 @@ class BudgetVersionAdmin(AppModelAdmin):
             return HttpResponseBadRequest("POST")
         p = request.POST
         cf = get_object_or_404(CFItem, code=p.get("cf", ""))
+        dept = get_object_or_404(Department, name=p["dept"]) if p.get("dept") else None
         raw = p.get("month", "")
         months = list(range(1, 13)) if raw == "all" else [int(m) for m in raw.split(",") if m.strip().isdigit()]
         try:
@@ -619,18 +747,21 @@ class BudgetVersionAdmin(AppModelAdmin):
         # выплаты вводятся положительным числом — знак по направлению статьи
         signed = None if amount is None else (-abs(amount) if cf.direction == 2 and amount > 0 else amount)
         for m in months:
-            cur = CashBudgetCell.objects.filter(version=v, cf_item=cf, month=m).first()
+            cur = CashBudgetCell.objects.filter(version=v, department=dept, cf_item=cf, month=m).first()
             old = _amt(cur.amount) if cur else None
             if signed is None:
                 if cur:
                     cur.delete()
             else:
-                CashBudgetCell.objects.update_or_create(version=v, cf_item=cf, month=m, defaults={"amount": signed})
+                CashBudgetCell.objects.update_or_create(version=v, department=dept, cf_item=cf, month=m,
+                                                        defaults={"amount": signed})
             if old != _amt(signed) and not p.get("back"):
-                _log(request, v, "CASH", code=cf.code, label=cf.name, month=m,
+                _log(request, v, "CASH", department=dept.name if dept else "", code=cf.code, label=cf.name, month=m,
                      old={"amount": old}, new={"amount": _amt(signed)})
         if p.get("back"):
-            return redirect(reverse("admin:pl_budget_cash", args=[pk]))
+            from urllib.parse import urlencode
+
+            return redirect(reverse("admin:pl_budget_cash", args=[pk]) + (f"?{urlencode({'dept': dept.name})}" if dept else ""))
         resp = HttpResponse("ok")
         resp["HX-Refresh"] = "true"
         return resp
@@ -684,19 +815,21 @@ class BudgetVersionAdmin(AppModelAdmin):
                 BudgetCell.objects.update_or_create(version=v, department=d, account=a, month=m,
                                                     defaults={"amount": amount})
 
-        def put_cash(cf, m, amount):
+        def put_cash(cf, m, amount, dept=""):
             item = CFItem.objects.filter(code=cf).first()
-            if not item:
+            d = Department.objects.filter(name=dept).first() if dept else None
+            if not item or (dept and not d):
                 return
             if amount is None:
-                CashBudgetCell.objects.filter(version=v, cf_item=item, month=m).delete()
+                CashBudgetCell.objects.filter(version=v, department=d, cf_item=item, month=m).delete()
             else:
-                CashBudgetCell.objects.update_or_create(version=v, cf_item=item, month=m, defaults={"amount": amount})
+                CashBudgetCell.objects.update_or_create(version=v, department=d, cf_item=item, month=m,
+                                                        defaults={"amount": amount})
 
         if e.kind == "CELL":
             put_cell(e.department, e.code, e.month, old.get("amount"))
         elif e.kind == "CASH":
-            put_cash(e.code, e.month, old.get("amount"))
+            put_cash(e.code, e.month, old.get("amount"), e.department)
         elif e.kind == "RULE":
             acc = GLAccount.objects.filter(code=e.code).first()
             for dname, line in (old.get("lines") or {}).items():
@@ -720,7 +853,7 @@ class BudgetVersionAdmin(AppModelAdmin):
             for c in old.get("cells") or []:
                 put_cell(c["dept"], c["acc"], c["month"], c["amount"])
             for c in old.get("cash") or []:
-                put_cash(c["cf"], c["month"], c["amount"])
+                put_cash(c["cf"], c["month"], c["amount"], c.get("dept") or "")
         e.reverted = True
         e.save(update_fields=["reverted"])
         eng.compute(v)
