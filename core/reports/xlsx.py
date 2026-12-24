@@ -154,8 +154,9 @@ class Sheet:
         last_col = max(last_col, 2)
 
         ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=2)
-        back = ws.cell(row=1, column=1, value="←  Оглавление")
-        back.hyperlink = f"#'{TOC_SHEET_NAME}'!A1"
+        back = ws.cell(row=1, column=1, value="←  Оглавление" if self.book.toc else self.book.title)
+        if self.book.toc:
+            back.hyperlink = f"#'{TOC_SHEET_NAME}'!A1"
         back.font = Font(name=FONT, size=9, bold=True, color=NAVY_3, underline=None)
         back.alignment = Alignment(horizontal="left", vertical="center", indent=1)
         for col in (1, 2):
@@ -295,7 +296,8 @@ class Sheet:
 
 
 class Book:
-    def __init__(self, title: str, subtitle: str = "", params: str = ""):
+    def __init__(self, title: str, subtitle: str = "", params: str = "", toc: bool = True):
+        self.toc = toc
         self.title = title
         self.subtitle = subtitle
         self.params = params
@@ -433,7 +435,8 @@ class Book:
 
     def save(self) -> bytes:
         self.wb.remove(self._scratch)
-        self._toc()
+        if self.toc:
+            self._toc()
         for ws in self.wb.worksheets:
             for view in ws.views.sheetView:
                 view.tabSelected = False

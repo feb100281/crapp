@@ -153,6 +153,8 @@ class GLAccountAdmin(AppModelAdmin):
     def get_urls(self):
         return [
             path("tree/", self.admin_site.admin_view(self.tree_view), name="gl_glaccount_tree"),
+            path("<int:pk>/toggle-var/", self.admin_site.admin_view(self.toggle_var_view),
+                 name="gl_glaccount_toggle_var"),
             *super().get_urls(),
         ]
 
@@ -182,6 +184,17 @@ class GLAccountAdmin(AppModelAdmin):
             "list_url": reverse("admin:gl_glaccount_changelist") + "?list=1",
             "xlsx_url": reverse("admin:gl_glaccount_export_xlsx"),
         })
+
+    def toggle_var_view(self, request, pk):
+        from django.core.exceptions import PermissionDenied
+        from django.http import JsonResponse
+
+        if request.method != "POST" or not self.has_change_permission(request):
+            raise PermissionDenied
+        acc = GLAccount.objects.get(pk=pk)
+        acc.is_variable = not acc.is_variable
+        acc.save(update_fields=["is_variable"])
+        return JsonResponse({"variable": acc.is_variable})
 
     @action(description="Деревом", url_path="tree-link", icon="account_tree")
     def tree_link(self, request: HttpRequest):

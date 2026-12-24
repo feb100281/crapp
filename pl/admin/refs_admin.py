@@ -674,12 +674,63 @@ class NoDeptFilter(admin.SimpleListFilter):
         return queryset.filter(department__isnull=True) if self.value() else queryset
 
 
+
+class PlDeptFilter(admin.SimpleListFilter):
+    """Где сейчас ФОТ сотрудника в P&L (последние 12 месяцев)."""
+
+    title = "ФОТ в P&L — подразделение"
+    parameter_name = "pl_dept"
+
+    def lookups(self, request, model_admin):
+        from ..models import PLLine, PLSource
+
+        names = (PLLine.objects.filter(source=PLSource.PAYROLL).values_list("department", flat=True)
+                 .distinct().order_by("department"))
+        return [(n, n) for n in names]
+
+    def queryset(self, request, queryset):
+        if not self.value():
+            return queryset
+        from datetime import date
+
+        from ..models import PLLine, PLSource
+
+        t = date.today()
+        refs = (PLLine.objects.filter(source=PLSource.PAYROLL, department=self.value(),
+                                      period__gte=date(t.year - 1, t.month, 1))
+                .values_list("ref", flat=True).distinct())
+        return queryset.filter(name__in=list(refs))
+
+
 @admin.register(Employee)
 class EmployeeAdmin(RebuildMixin, AppModelAdmin):
-    actions_list = ["rebuild_pl"]
+    actions_list = ["staff_xlsx", "rebuild_pl"]
+
+    @action(description="Excel: сотрудники по фильтру", icon="table_view", url_path="staff-xlsx")
+    def staff_xlsx(self, request):
+        from urllib.parse import urlparse
+
+        from django.http import QueryDict
+
+        from core.reports.http import xlsx_response
+
+        from ..services.staff_xlsx import staff_book
+
+        # фильтры и поиск — из списка, откуда нажали кнопку
+        query = urlparse(request.META.get("HTTP_REFERER", "")).query
+        request.GET = QueryDict(query, mutable=False)
+        cl = self.get_changelist_instance(request)
+        qs = cl.get_queryset(request)
+        note = ""
+        if request.GET.get("pl_dept"):
+            note = f"ФОТ в P&L: {request.GET['pl_dept']}"
+        elif request.GET.get("q"):
+            note = f"поиск: {request.GET['q']}"
+        return xlsx_response(staff_book(qs, note), "Сотрудники")
+
     list_display = ("name", "position", "dept_payroll", "department", "last_period", "accrued")
     list_editable = ("department",)
-    list_filter = (("department", RelatedDropdownFilter),)
+    list_filter = (PlDeptFilter, ("department", RelatedDropdownFilter))
     search_fields = ("name", "full_name", "position")
     list_per_page = 200
 

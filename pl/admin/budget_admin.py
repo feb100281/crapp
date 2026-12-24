@@ -141,6 +141,8 @@ class BudgetVersionAdmin(AppModelAdmin):
             path("<int:pk>/cash/", v(self.cash_view), name="pl_budget_cash"),
             path("<int:pk>/cash/cell/", v(self.cash_cell_view), name="pl_budget_cash_cell"),
             path("<int:pk>/book/", v(self.book_view), name="pl_budget_book"),
+            path("<int:pk>/xlsx-template/", v(self.xlsx_template_view), name="pl_budget_xlsx_template"),
+            path("<int:pk>/xlsx-upload/", v(self.xlsx_upload_view), name="pl_budget_xlsx_upload"),
             *super().get_urls(),
         ]
 
@@ -293,6 +295,46 @@ class BudgetVersionAdmin(AppModelAdmin):
         eng.compute(v)
         messages.success(request, "Допущения сохранены, бюджет пересчитан")
         return redirect(request.META.get("HTTP_REFERER") or reverse("admin:pl_budget_edit", args=[pk]))
+
+    def xlsx_template_view(self, request, pk):
+        from core.reports.http import xlsx_response
+
+        from ..services import budget_io
+
+        v = get_object_or_404(BudgetVersion, pk=pk)
+        return xlsx_response(budget_io.template(v), f"Бюджет {v.year} {v.name} — шаблон")
+
+    def xlsx_upload_view(self, request, pk):
+        from django.contrib import messages
+
+        from ..services import budget_io
+
+        v = get_object_or_404(BudgetVersion, pk=pk)
+        self._guard(request, v)
+        back = redirect(reverse("admin:pl_budget_edit", args=[v.pk]))
+        f = request.FILES.get("file")
+        if request.method != "POST" or not f:
+            messages.warning(request, "Выберите файл шаблона")
+            return back
+        try:
+            st = budget_io.load(v, f.read(), request.user.get_username())
+        except ValueError as e:
+            messages.error(request, str(e))
+            return back
+        except Exception:  # noqa: BLE001 — битый файл
+            messages.error(request, "Не удалось прочитать файл — сохраните его как .xlsx и загрузите снова")
+            return back
+        if st["changed"]:
+            eng.compute(v)
+            from ..services.pulse import plural
+
+            n = st["changed"]
+            messages.success(request, f"Загружено: {n} {plural(n, 'сумма', 'суммы', 'сумм')} "
+                                      f"(листов подразделений: {st['sheets']}). "
+                                      "Все изменения — в «Истории правок», их можно откатить.")
+        else:
+            messages.info(request, "Изменений нет: суммы в файле совпадают с бюджетом")
+        return back
 
     def cell_view(self, request, pk):
         v = get_object_or_404(BudgetVersion, pk=pk)

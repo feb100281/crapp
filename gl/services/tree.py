@@ -64,7 +64,7 @@ def _pl_data():
 
 def build_tree() -> dict:
     accounts = list(
-        GLAccount.objects.select_related("currency", "bank_account")
+        GLAccount.objects.select_related("currency", "bank_account", "parent")
         .annotate(balance=Coalesce(Sum("lines__dt"), ZERO) - Coalesce(Sum("lines__cr"), ZERO))
         .order_by("code")
     )
@@ -100,6 +100,10 @@ def build_tree() -> dict:
             "sources": src, "n_sources": len([s for s in src if s["url"]]),
             "pl_sum": _money(pl_sum), "pl_neg": bool(pl_sum and pl_sum < 0),
             "active": acc.is_active, "children": bool(subs),
+            # переменный/постоянный — только для расходов до EBITDA
+            "var": (("inherit" if acc.parent_id and acc.parent.is_variable else
+                     ("yes" if acc.is_variable else "no")) if 22 <= acc.section <= 24 else ""),
+            "var_url": reverse("admin:gl_glaccount_toggle_var", args=[acc.pk]) if 22 <= acc.section <= 24 else "",
             "edit_url": reverse("admin:gl_glaccount_change", args=[acc.pk]),
             "add_url": f"{add_url}?section={acc.section}&parent={acc.pk}" if kind == "item" else "",
             "search": " ".join([acc.code, acc.name] + [f"{c.code} {c.name}" for c in subs]

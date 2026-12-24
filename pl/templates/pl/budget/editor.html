@@ -32,6 +32,10 @@
             </form>
             {% if n_cells and not locked %}<form method="post" action="{% url 'admin:pl_budget_do' v.pk 'delete_cells' %}" onsubmit="return confirm('Удалить все ручные суммы P&amp;L ({{ n_cells }})? Их можно будет вернуть в «Истории правок».')">{% csrf_token %}<button class="pk-btn">Сбросить ручные ({{ n_cells }})</button></form>{% endif %}
             <a href="{% url 'admin:pl_budget_book' v.pk %}" class="pk-btn pk-btn-excel"><span class="material-symbols-outlined">menu_book</span>Книга бюджета, Excel</a>
+            <a href="{% url 'admin:pl_budget_xlsx_template' v.pk %}" class="pk-btn" title="Excel по подразделениям: статьи × месяцы, с текущими цифрами бюджета"><span class="material-symbols-outlined">download</span>Шаблон Excel</a>
+            {% if not locked %}<form method="post" enctype="multipart/form-data" action="{% url 'admin:pl_budget_xlsx_upload' v.pk %}" class="pk-bd-inline">{% csrf_token %}
+                <label class="pk-btn" title="Загрузить заполненный шаблон: суммы станут ручными, всё попадёт в «Историю правок»"><span class="material-symbols-outlined">upload</span>Загрузить из Excel
+                    <input type="file" name="file" accept=".xlsx" hidden onchange="this.form.submit()"></label></form>{% endif %}
             <span class="pk-bd-spacer"></span>
             {% if locked %}
                 {% if not v.is_main %}<form method="post" action="{% url 'admin:pl_budget_do' v.pk 'main' %}">{% csrf_token %}<button class="pk-btn">Сделать основным</button></form>{% endif %}

@@ -56,7 +56,7 @@
                                     {% if r.extra %}<span class="pk-cf-hint">{{ r.extra }}</span>{% endif %}
                                 </div>
                             </th>
-                            <td>{{ r.nature|default:"" }}</td>
+                            <td>{% if r.var == "inherit" %}<span class="pk-var pk-var-yes pk-var-inh" title="Переменный — как у счёта">переменный</span>{% elif r.var %}<button type="button" class="pk-var{% if r.var == 'yes' %} pk-var-yes{% endif %}" data-url="{{ r.var_url }}" title="Нажмите, чтобы поменять: переменный — растёт вместе с выручкой (для точки безубыточности)" onclick="pkVarToggle(this)">{% if r.var == "yes" %}переменный{% else %}постоянный{% endif %}</button>{% else %}{{ r.nature|default:"" }}{% endif %}</td>
                             <td>
                                 {% for s in r.sources %}{% if not s.url %}<div class="pk-cf-hint">{{ s.label }}</div>{% endif %}{% endfor %}
                                 {% if r.n_sources %}
@@ -104,5 +104,15 @@
             tr.classList.toggle("pk-tree-zebra", shown && i++ % 2 === 1);
         });
     }
+</script>
+<script>
+function pkVarToggle(btn) {
+    const csrf = document.cookie.split("; ").find((c) => c.startsWith("csrftoken="));
+    fetch(btn.dataset.url, {method: "POST", headers: {"X-CSRFToken": csrf ? csrf.split("=")[1] : ""}})
+        .then((r) => r.json()).then((d) => {
+            btn.classList.toggle("pk-var-yes", d.variable);
+            btn.textContent = d.variable ? "переменный" : "постоянный";
+        });
+}
 </script>
 {% endblock %}
