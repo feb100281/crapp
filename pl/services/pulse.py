@@ -329,7 +329,7 @@ def _data_signals(on: date) -> list[Signal]:
             names = list(Employee.objects.filter(pk__in=ids).order_by("name").values_list("name", flat=True))
             out.append(Signal("info", "person_add", f"Новые сотрудники офиса: {len(names)}",
                               "проверьте, к какому подразделению P&L они относятся: " + ", ".join(names[:5]) + ("…" if len(names) > 5 else ""),
-                              _url("admin:pl_employee_changelist", "new=1"), key=f"staff:{len(names)}:{max(ids)}"))
+                              _url("admin:pl_employee_changelist", "new=3"), key=f"staff:{len(names)}:{max(ids)}"))
     except Exception:
         pass
     try:
