@@ -630,12 +630,12 @@ def build_payroll(mart: Mart, depts: Departments) -> dict:
     by_1c = Depts1C()
     for line in PayrollLine.objects.select_related("employee__department"):
         dept = None
-        if line.dept_1c:
+        if line.employee.department_id:             # «Подразделение в P&L» у сотрудника важнее 1С
+            dept = line.employee.department
+        elif line.dept_1c:
             dept = by_1c.find(line.dept_1c)
             if dept is None:
                 stats["unknown_dept"] += line.amount if line.kind == FileKind.PAYROLL else 0
-        elif line.employee.department_id:
-            dept = line.employee.department
         else:
             stats["no_dept"] += line.amount
         dept = dept or depts.common

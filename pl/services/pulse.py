@@ -321,6 +321,18 @@ def _data_signals(on: date) -> list[Signal]:
     except Exception:
         pass
     try:
+        from ..models import Employee
+        from .staff_new import new_ids
+
+        ids = new_ids(3)                         # три месяца — чтобы новичок не пропал из сигнала
+        if ids:
+            names = list(Employee.objects.filter(pk__in=ids).order_by("name").values_list("name", flat=True))
+            out.append(Signal("info", "person_add", f"Новые сотрудники офиса: {len(names)}",
+                              "проверьте, к какому подразделению P&L они относятся: " + ", ".join(names[:5]) + ("…" if len(names) > 5 else ""),
+                              _url("admin:pl_employee_changelist", "new=1"), key=f"staff:{len(names)}:{max(ids)}"))
+    except Exception:
+        pass
+    try:
         from treasury.models.bs_line_model import BSLine
 
         qs = BSLine.objects.filter(op_date__year=on.year, allocs__isnull=True)
@@ -576,7 +588,7 @@ def _tg_text(p: Pulse, signals: list[Signal], base_url: str, full: bool, mark: d
                     out.append(f"      <i>{e(_neg_all(k['sub']))}</i>")
 
     out += ["", "━━━━━━━━━━━━━━━"]
-    data_keys = ("check:", "gap:", "stale:", "cash:", "unalloc:", "map:", "common:")
+    data_keys = ("check:", "gap:", "stale:", "cash:", "unalloc:", "map:", "common:", "staff:")
     groups = (("🧾 <b>Данные — проверить</b>", [x for x in signals if x.key.startswith(data_keys)]),
               ("📉 <b>Бюджет — отклонения</b>", [x for x in signals if not x.key.startswith(data_keys)]))
     for head_txt, items in groups:

@@ -1,0 +1,14 @@
+{% extends "admin/base_site.html" %}
+{% block content %}
+<div class="pk-cf-page pk-pl-strict">
+    <div class="pk-card" style="max-width:720px">
+        <div class="pk-bd-knobs-title">Загрузить сотрудников из Excel</div>
+        <p class="pk-bd-muted">Таблица из кнопки «Excel: сотрудники по фильтру» с заполненной колонкой «Подразделение в P&amp;L». Сотрудник закрепляется за выбранным подразделением; пустые строки не меняются. После загрузки нажмите «P&amp;L: пересчитать».</p>
+        <form method="post" enctype="multipart/form-data" class="pk-export-bar" style="justify-content:flex-start">{% csrf_token %}
+            <input type="file" name="file" accept=".xlsx" required>
+            <button class="pk-btn pk-btn-primary"><span class="material-symbols-outlined">upload</span>Загрузить</button>
+            <a href="{{ back }}" class="pk-btn">Отмена</a>
+        </form>
+    </div>
+</div>
+{% endblock %}

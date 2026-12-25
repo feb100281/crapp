@@ -702,9 +702,66 @@ class PlDeptFilter(admin.SimpleListFilter):
         return queryset.filter(name__in=list(refs))
 
 
+class NewStaffFilter(admin.SimpleListFilter):
+    title = "Новые сотрудники"
+    parameter_name = "new"
+
+    def lookups(self, request, model_admin):
+        return (("1", "офис, без подразделения P&L — последний месяц ведомости"),
+                ("3", "офис, без подразделения P&L — за 3 месяца"))
+
+    def queryset(self, request, queryset):
+        from ..services.staff_new import new_ids
+
+        if self.value() in ("1", "3"):
+            return queryset.filter(pk__in=new_ids(int(self.value())))
+        return queryset
+
+
 @admin.register(Employee)
 class EmployeeAdmin(RebuildMixin, AppModelAdmin):
-    actions_list = ["staff_xlsx", "rebuild_pl"]
+    actions_list = ["staff_xlsx", "staff_upload", "rebuild_pl"]
+
+    @action(description="Загрузить из Excel", icon="upload", url_path="staff-upload")
+    def staff_upload(self, request):
+        from django.contrib import messages
+        from django.shortcuts import redirect
+        from django.template.response import TemplateResponse
+        from django.urls import reverse
+
+        from ..services.staff_new import load
+
+        back = reverse("admin:pl_employee_changelist")
+        if request.method != "POST":
+            return TemplateResponse(request, "pl/staff_upload.html", {
+                **self.admin_site.each_context(request), "title": "Сотрудники: загрузить из Excel",
+                "opts": self.model._meta, "back": back})
+        f = request.FILES.get("file")
+        if not f:
+            messages.warning(request, "Выберите файл")
+            return redirect(request.path)
+        try:
+            st = load(f.read())
+        except ValueError as e:
+            messages.error(request, str(e))
+            return redirect(request.path)
+        except Exception:  # noqa: BLE001 — битый файл
+            messages.error(request, "Не удалось прочитать файл — сохраните его как .xlsx")
+            return redirect(request.path)
+        n = len(st["changed"])
+        if n:
+            messages.success(request, f"Закреплено сотрудников: {n} — " + "; ".join(st["changed"][:20])
+                             + ("…" if n > 20 else "") + ". Нажмите «P&L: пересчитать», чтобы ФОТ переехал.")
+        else:
+            messages.info(request, "Изменений нет" + (f": уже закреплены {st['same']}" if st["same"] else ""))
+        if st["unknown_emp"]:
+            messages.warning(request, "Не найдены сотрудники: " + ", ".join(st["unknown_emp"][:15]))
+        if st["unknown_dept"]:
+            messages.warning(request, "Нет таких подразделений: " + ", ".join(st["unknown_dept"]))
+        if st["twins"]:
+            messages.warning(request, "Однофамильцы с одинаковыми инициалами — закреплены оба, проверьте: "
+                             + ", ".join(st["twins"]))
+        return redirect(back)
 
     @action(description="Excel: сотрудники по фильтру", icon="table_view", url_path="staff-xlsx")
     def staff_xlsx(self, request):
@@ -730,7 +787,7 @@ class EmployeeAdmin(RebuildMixin, AppModelAdmin):
 
     list_display = ("name", "position", "dept_payroll", "department", "last_period", "accrued")
     list_editable = ("department",)
-    list_filter = (PlDeptFilter, ("department", RelatedDropdownFilter))
+    list_filter = (NewStaffFilter, PlDeptFilter, ("department", RelatedDropdownFilter))
     search_fields = ("name", "full_name", "position")
     list_per_page = 200
 
