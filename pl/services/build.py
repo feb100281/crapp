@@ -125,7 +125,7 @@ class DeptRules:
         return None
 
 
-HOW_LABEL = {"manual": "вручную", "rule": "правило", "text": "из назначения", "map": "статья ДДС",
+HOW_LABEL = {"split": "часть платежа", "manual": "вручную", "rule": "правило", "text": "из назначения", "map": "статья ДДС",
              "company": "уровень компании", "common": "не распределено"}
 
 # прочие, финансовые доходы/расходы и налог — уровень компании, по магазинам не делятся
@@ -657,6 +657,7 @@ def build_bank(mart: Mart, depts: Departments) -> dict:
         loaded[kind].add(period)
     contrib_code = mart.acc(CONTRIB).code
     resolver = DeptResolver(depts.common, depts.company)
+    splits = split_shares()
     fx = mart.acc(FX)
     qs = CashFlow.objects.exclude(source="OPENING").values_list(
         "date", "source", "cf_code", "amount_rub", "description", "cp_name", "inn",
@@ -690,10 +691,16 @@ def build_bank(mart: Mart, depts: Departments) -> dict:
         vat, how = vatmod.vat_from_text(text, amount, d, with_vat) if not prefix else (0.0, "")
         net = amount + vat if amount < 0 else amount - vat
         key = src_key(source, line_id, jl_id, d, ba_id, amount, cp, text)
-        dept, dept_how = resolver.find(key, d, cf_code, inn, text, m.department, account.section)
-        mart.add_line(_month(d), dept.name, account, PLSource.BANK, net, vat=vat,
-                      ref=prefix + (f"[{how}] " if vat else "") + (text or ""), cp=cp, cf=cf_code, inn=inn,
-                      d=d, text=text, key=key, how=dept_how)
+        ref = prefix + (f"[{how}] " if vat else "") + (text or "")
+        parts = splits.get(key)
+        if parts:                                            # платёж разделён вручную на подразделения
+            for dept, share in parts:
+                mart.add_line(_month(d), dept.name, account, PLSource.BANK, net * share, vat=vat * share,
+                              ref=ref, cp=cp, cf=cf_code, inn=inn, d=d, text=text, key=key, how="split")
+        else:
+            dept, dept_how = resolver.find(key, d, cf_code, inn, text, m.department, account.section)
+            mart.add_line(_month(d), dept.name, account, PLSource.BANK, net, vat=vat,
+                          ref=ref, cp=cp, cf=cf_code, inn=inn, d=d, text=text, key=key, how=dept_how)
         stats["bank"] += net
         stats["vat"] += vat
     return stats
@@ -821,10 +828,54 @@ def refresh_alloc() -> dict:
     return stats
 
 
+def split_shares() -> dict[str, list]:
+    """Разделённые платежи: ключ → [(подразделение, доля)]."""
+    from ..models import DeptSplit
+
+    parts = defaultdict(list)
+    for x in DeptSplit.objects.select_related("department"):
+        parts[x.key].append((x.department, abs(x.amount)))
+    out = {}
+    for key, items in parts.items():
+        total = sum(a for _, a in items)
+        if total > 0:
+            out[key] = [(d, a / total) for d, a in items]
+    return out
+
+
+def apply_split(key: str) -> list:
+    """Пересобрать строки витрины одного платежа по его разделению (или собрать обратно в одну)."""
+    lines = list(PLLine.objects.filter(source=PLSource.BANK, src_key=key).order_by("pk"))
+    if not lines:
+        return []
+    tpl = lines[0]
+    amount, vat = sum(x.amount for x in lines), sum(x.vat for x in lines)
+    PLLine.objects.filter(pk__in=[x.pk for x in lines]).delete()
+    parts = split_shares().get(key) or []
+    out, left_a, left_v = [], amount, vat
+    for i, (dept, share) in enumerate(parts):
+        last = i == len(parts) - 1
+        a = round(left_a if last else amount * share, 2)
+        t = round(left_v if last else vat * share, 2)
+        left_a, left_v = left_a - a, left_v - t
+        tpl.pk, tpl.department, tpl.amount, tpl.vat, tpl.dept_how, tpl.rows = None, dept.name, a, t, "split", 1
+        tpl.save()
+        out.append(PLLine.objects.get(pk=tpl.pk))
+    if not parts:                                          # разделение убрано — одна строка по правилам
+        tpl.pk, tpl.amount, tpl.vat, tpl.dept_how, tpl.rows = None, round(amount, 2), round(vat, 2), "", 1
+        tpl.save()
+        refresh_departments([tpl])
+        out.append(PLLine.objects.get(pk=tpl.pk))
+    refresh_alloc()
+    return out
+
+
 def refresh_departments(lines) -> int:
     """Пересчитать подразделение у готовых строк витрины (после ручной правки / нового правила)."""
-    from ..models import CFPLMap
+    from ..models import CFPLMap, DeptSplit
 
+    split_keys = set(DeptSplit.objects.values_list("key", flat=True))
+    lines = [ln for ln in lines if ln.src_key not in split_keys]   # разделённые не трогаем
     depts = Departments(print)
     resolver = DeptResolver(depts.common, depts.company)
     map_dept = {m.cf_item.code: m.department for m in CFPLMap.objects.select_related("cf_item", "department")}

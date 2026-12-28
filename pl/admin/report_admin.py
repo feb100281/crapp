@@ -309,6 +309,7 @@ class PLReportAdmin(DashboardAdmin):
         return [
             path("ops/", self.guard(self.ops_view), name="pl_plline_ops"),
             path("set-dept/", self.admin_site.admin_view(self.set_dept_view), name="pl_plline_set_dept"),
+            path("split/", self.admin_site.admin_view(self.split_view), name="pl_plline_split"),
             path("excluded/", self.guard(self.excluded_view), name="pl_plline_excluded"),
             *super().get_urls(),
         ]
@@ -951,6 +952,7 @@ class PLReportAdmin(DashboardAdmin):
         ctx.update(
             rows=rows, limited=count > OPS_LIMIT, can_edit=can_edit,
             departments=_departments(), set_dept_url=reverse("admin:pl_plline_set_dept"),
+            split_url=reverse("admin:pl_plline_split"),
         )
         return render(request, "pl/ops_modal.html", ctx)
 
@@ -993,6 +995,12 @@ class PLReportAdmin(DashboardAdmin):
                 msg = f"Правило: {cp.title or cp.name} → {dept.name}"
             else:
                 whole_cp = False
+        from ..models import DeptSplit
+        from ..services.build import apply_split
+
+        if DeptSplit.objects.filter(key=line.src_key).exists():       # выбор одного подразделения снимает разделение
+            DeptSplit.objects.filter(key=line.src_key).delete()
+            line = apply_split(line.src_key)[0]
         if not whole_cp:
             if dept:
                 DeptOverride.objects.update_or_create(key=line.src_key, defaults={
@@ -1009,8 +1017,89 @@ class PLReportAdmin(DashboardAdmin):
         _decorate(line, True)
         resp = render(request, "pl/ops_row.html", {"r": line, "departments": _departments(),
                                                    "set_dept_url": reverse("admin:pl_plline_set_dept"),
+                                                   "split_url": reverse("admin:pl_plline_split"),
                                                    "can_edit": True, "flash": msg or ("" if n <= 1 else f"обновлено строк: {n}")})
         resp["HX-Trigger"] = "pl-changed"
+        return resp
+
+    def split_view(self, request):
+        """Разделить платёж на несколько подразделений: GET — форма, POST — сохранить / убрать."""
+        from django.core.exceptions import PermissionDenied
+        from django.http import HttpResponse, HttpResponseBadRequest
+
+        from ..models import DeptSplit
+        from ..services.build import apply_split
+
+        if not _can_edit(request):
+            raise PermissionDenied
+        src = request.POST if request.method == "POST" else request.GET
+        try:
+            line = PLLine.objects.get(pk=int(src["line"]), source=PLSource.BANK)
+        except (PLLine.DoesNotExist, KeyError, ValueError):
+            return HttpResponseBadRequest("строка не найдена — пересчитайте P&L и откройте окно заново")
+        siblings = list(PLLine.objects.filter(source=PLSource.BANK, src_key=line.src_key).order_by("pk"))
+        total = abs(sum(x.amount for x in siblings))
+        ctx = {"departments": _departments(), "set_dept_url": reverse("admin:pl_plline_set_dept"),
+               "split_url": reverse("admin:pl_plline_split"), "can_edit": True}
+
+        def rows(lines, flash=""):
+            html = ""
+            for i, x in enumerate(lines):
+                _decorate(x, True)
+                html += render(request, "pl/ops_row.html",
+                               {**ctx, "r": x, "flash": flash if i == 0 else ""}).content.decode()
+            return HttpResponse(html)
+
+        if request.method == "GET":
+            if src.get("cancel"):
+                return rows(siblings)
+            # новое разделение — две пустые строки; текущее подразделение подставляем, если оно не «Не распределено»
+            parts = [(x.department.pk, x.amount) for x in DeptSplit.objects.filter(key=line.src_key)
+                     .select_related("department")] or [(None, None), (None, None)]
+            depts_pk = {name: pk for pk, name, _ in _departments()}
+            if parts[0] == (None, None) and line.department in depts_pk and line.dept_how not in ("common", ""):
+                parts[0] = (depts_pk[line.department], None)
+            return render(request, "pl/ops_split.html", {**ctx, "r": line, "total": total,
+                                                         "total_txt": f"{total:,.2f}".replace(",", " ").replace(".", ","),
+                                                         "parts": parts, "first_pk": siblings[0].pk,
+                                                         "ids": [x.pk for x in siblings]})
+        if src.get("clear"):
+            DeptSplit.objects.filter(key=line.src_key).delete()
+            resp = rows(apply_split(line.src_key), "разделение убрано")
+            resp["HX-Trigger"] = "pl-changed"
+            return resp
+        depts = {d.pk: d for d in Department.objects.all()}
+        parts = {}
+        for dpk, raw in zip(src.getlist("dept"), src.getlist("amount")):
+            raw = (raw or "").replace(" ", "").replace("\u00a0", "")
+            raw = raw.replace(",", "") if "." in raw else raw.replace(",", ".")    # 24,000.00 и 24000,50
+            if not dpk.isdigit() or not raw:
+                continue
+            try:
+                a = abs(float(raw))
+            except ValueError:
+                continue
+            if a and int(dpk) in depts:
+                parts[int(dpk)] = parts.get(int(dpk), 0) + a
+        if len(parts) < 2 or abs(sum(parts.values()) - total) > 1:
+            err = ("Выберите хотя бы два подразделения" if len(parts) < 2 else
+                   f"Сумма частей {sum(parts.values()):,.2f} не равна платежу {total:,.2f}".replace(",", " "))
+            return render(request, "pl/ops_split.html", {
+                **ctx, "r": line, "total": total, "error": err,
+                "total_txt": f"{total:,.2f}".replace(",", " ").replace(".", ","),
+                "parts": list(parts.items()) + [(None, None)], "first_pk": siblings[0].pk})
+        DeptSplit.objects.filter(key=line.src_key).delete()
+        for dpk, a in parts.items():
+            DeptSplit.objects.create(key=line.src_key, department=depts[dpk], amount=a, cp_name=line.cp_name,
+                                     date=line.date, text=line.text)
+        resp = rows(apply_split(line.src_key), f"разделено на {len(parts)}")
+        resp["HX-Trigger"] = "pl-changed"
+        try:
+            from ..services.cf_dept import refresh
+
+            refresh()
+        except Exception:  # noqa: BLE001 — витрины ДДС может не быть
+            pass
         return resp
 
 

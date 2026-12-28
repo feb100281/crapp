@@ -1,0 +1,88 @@
+{% load l10n %}
+<tr id="pl-row-{{ r.pk|unlocalize }}" class="pk-split-row">
+    <td colspan="7">
+        <form class="pk-split" hx-post="{{ split_url }}" hx-target="#pl-row-{{ r.pk|unlocalize }}" hx-swap="outerHTML"
+              data-total="{{ total|unlocalize }}">
+            <input type="hidden" name="line" value="{{ r.pk|unlocalize }}">
+            <div class="pk-split-head">
+                <b>Разделить платёж по подразделениям</b>
+                <span class="pk-mini-note">{{ r.cp_name }} · {{ r.period|date:"m.Y" }} · всего {{ total_txt }} ₽ без НДС</span>
+            </div>
+            <div class="pk-split-lines">
+                {% for pk, amount in parts %}
+                <div class="pk-split-line">
+                    <select name="dept" class="pk-select">
+                        <option value="">— подразделение —</option>
+                        {% for dpk, name, color in departments %}<option value="{{ dpk|unlocalize }}"{% if dpk == pk %} selected{% endif %}>{{ name }}</option>{% endfor %}
+                    </select>
+                    <input type="text" name="amount" class="pk-input pk-split-amount" inputmode="decimal" placeholder="сумма, ₽"
+                           value="{% if amount %}{{ amount|stringformat:'.2f' }}{% endif %}">
+                    <button type="button" class="pk-split-del" title="Убрать строку">×</button>
+                </div>
+                {% endfor %}
+            </div>
+            <div class="pk-split-foot">
+                <button type="button" class="pk-btn pk-split-add">+ ещё подразделение</button>
+                <button type="button" class="pk-btn pk-split-half" title="Поровну между выбранными подразделениями">поровну</button>
+                <span class="pk-split-left"></span>
+                <span class="pk-split-err">{{ error|default:"" }}</span>
+                <span class="pk-split-sp"></span>
+                {% if r.dept_how == "split" %}<button type="button" class="pk-btn" hx-post="{{ split_url }}" hx-vals='{"line": "{{ r.pk|unlocalize }}", "clear": "1"}' hx-target="#pl-row-{{ r.pk|unlocalize }}" hx-swap="outerHTML">Убрать разделение</button>{% endif %}
+                <button type="button" class="pk-btn" hx-get="{{ split_url }}?line={{ r.pk|unlocalize }}&cancel=1" hx-target="#pl-row-{{ r.pk|unlocalize }}" hx-swap="outerHTML">Отмена</button>
+                <button type="submit" class="pk-btn pk-btn-primary pk-split-save">Сохранить</button>
+            </div>
+        </form>
+        <script>
+        (function () {
+            const f = document.currentScript.previousElementSibling;
+            const total = parseFloat(f.dataset.total) || 0;
+            const num = (v) => {
+                let s = String(v || "").replace(/\s/g, "");
+                s = s.includes(".") ? s.replace(/,/g, "") : s.replace(",", ".");
+                return parseFloat(s) || 0;
+            };
+            const fmt = (v) => v.toLocaleString("ru-RU", {minimumFractionDigits: 2, maximumFractionDigits: 2});
+            function check() {
+                const lines = [...f.querySelectorAll(".pk-split-line")];
+                const used = lines.filter((l) => l.querySelector("select").value && num(l.querySelector("input").value));
+                const left = total - lines.reduce((s, l) => s + num(l.querySelector("input").value), 0);
+                const ok = used.length >= 2 && Math.abs(left) <= 1;
+                f.querySelector(".pk-split-left").textContent = Math.abs(left) <= 1 ? "✓ сумма сходится" : "осталось распределить: " + fmt(left) + " ₽";
+                f.querySelector(".pk-split-left").classList.toggle("pk-split-ok", Math.abs(left) <= 1);
+                f.querySelector(".pk-split-save").disabled = !ok;
+            }
+            f.addEventListener("click", (e) => {
+                const del = e.target.closest(".pk-split-del");
+                if (!del) return;
+                const line = del.closest(".pk-split-line");
+                if (f.querySelectorAll(".pk-split-line").length > 1) {
+                    line.remove();
+                } else {
+                    line.querySelector("select").value = "";
+                    line.querySelector("input").value = "";
+                }
+                check();
+            });
+            f.addEventListener("input", check);
+            f.addEventListener("change", check);
+            f.querySelector(".pk-split-add").addEventListener("click", () => {
+                const line = f.querySelector(".pk-split-line").cloneNode(true);
+                line.querySelector("select").value = "";
+                line.querySelector("input").value = "";
+                f.querySelector(".pk-split-lines").appendChild(line);
+                check();
+            });
+            f.querySelector(".pk-split-half").addEventListener("click", () => {
+                const lines = [...f.querySelectorAll(".pk-split-line")].filter((l) => l.querySelector("select").value);
+                if (lines.length < 2) return;
+                const part = Math.floor(total / lines.length * 100) / 100;
+                lines.forEach((l, i) => {
+                    l.querySelector("input").value = (i === lines.length - 1 ? total - part * (lines.length - 1) : part).toFixed(2);
+                });
+                check();
+            });
+            check();
+        })();
+        </script>
+    </td>
+</tr>

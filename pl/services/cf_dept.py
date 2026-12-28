@@ -24,6 +24,9 @@ def refresh(log=lambda *_: None) -> int:
     common = Department.objects.get(name=COMMON)
     company = Department.objects.filter(name=COMPANY).first()
     resolver = DeptResolver(common, company)
+    from .build import split_shares
+
+    splits = {k: max(v, key=lambda x: x[1])[0] for k, v in split_shares().items()}   # в ДДС — большая часть
     maps = {m.cf_item.code: m for m in CFPLMap.objects.select_related(
         "cf_item", "account", "department", "fallback_account")}
     updates = []
@@ -38,7 +41,7 @@ def refresh(log=lambda *_: None) -> int:
         key = src_key(source, line_id, jl_id, d, ba_id, amount or 0.0, cp, text)
         acc = (m.account or m.fallback_account) if m else None
         section = acc.section if acc else 0
-        dept, _ = resolver.find(key, d, cf, inn, text, m.department if m else None, section)
+        dept = splits.get(key) or resolver.find(key, d, cf, inn, text, m.department if m else None, section)[0]
         updates.append((dept.name, pk))
     # у витрины от DuckDB нет индекса по id — обновляем одним проходом через временную таблицу
     with connection.cursor() as cur:

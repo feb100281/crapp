@@ -267,6 +267,27 @@ class DeptRule(models.Model):
             raise ValidationError("Укажите хотя бы одно условие: контрагента, статью или текст")
 
 
+class DeptSplit(models.Model):
+    """Часть одного платежа ДДС на подразделение: платёж делится на несколько подразделений. Важнее правил."""
+
+    key = models.CharField(max_length=60, db_index=True, verbose_name="Ключ платежа")
+    department = models.ForeignKey(Department, on_delete=models.CASCADE, related_name="splits",
+                                   verbose_name="Подразделение")
+    amount = models.FloatField(verbose_name="Сумма части, ₽", help_text="Без знака, в тех же единицах, что строка P&L")
+    cp_name = models.CharField(max_length=500, blank=True, default="", verbose_name="Контрагент")
+    date = models.DateField(null=True, blank=True, verbose_name="Дата платежа")
+    text = models.TextField(blank=True, default="", verbose_name="Назначение")
+    created_at = models.DateTimeField(auto_now=True, verbose_name="Изменено")
+
+    class Meta:
+        verbose_name = "Разделение платежа"
+        verbose_name_plural = "Разделения платежей по подразделениям"
+        unique_together = [("key", "department")]
+
+    def __str__(self):
+        return f"{self.key} → {self.department} {self.amount:,.0f}"
+
+
 class DeptOverride(models.Model):
     """Подразделение, выбранное вручную для одного платежа ДДС. Важнее правил."""
 

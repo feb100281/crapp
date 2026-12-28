@@ -13,11 +13,12 @@
                 </select>
                 <div class="pk-mini-note">
                     {{ r.how_label }}
-                    {% if r.cp_inn %}
+                    {% if r.cp_inn and r.dept_how != "split" %}
                         · <label title="Создать правило «контрагент → подразделение»: все его платежи, и будущие тоже">
                             <input type="checkbox" name="all" value="1"> весь контрагент
                         </label>
                     {% endif %}
+                    {% if split_url %}· <a href="#" class="pk-cf-link" hx-get="{{ split_url }}?line={{ r.pk|unlocalize }}" hx-target="#pl-row-{{ r.pk|unlocalize }}" hx-swap="outerHTML" title="Разделить сумму платежа между несколькими подразделениями">{% if r.dept_how == "split" %}изменить разделение{% else %}разделить{% endif %}</a>{% endif %}
                 </div>
                 {% if flash %}<div class="pk-mini-note pk-pl-flash">✓ {{ flash }}</div>{% endif %}
             </form>

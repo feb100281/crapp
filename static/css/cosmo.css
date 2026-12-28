@@ -926,3 +926,20 @@ td.pk-pf-good { background: #1a7a5e0d; }
 .pk-ps-pick a{color:var(--color-pk-navy,#1f5e4e);text-decoration:underline}
 .pk-ps-to{align-items:center}
 .pk-ps-to>div:first-of-type{display:flex;flex-direction:column;gap:2px;flex:1}
+/* разделение платежа по подразделениям */
+.pk-split-row>td{background:var(--color-pk-surface,#eef4f1)}
+.pk-split{display:flex;flex-direction:column;gap:10px;padding:6px 2px}
+.pk-split-head{display:flex;align-items:baseline;gap:12px}
+.pk-split-lines{display:flex;flex-direction:column;gap:6px}
+.pk-split-line{display:flex;gap:8px;align-items:center}
+.pk-split-line .pk-select{min-width:280px}
+.pk-split-amount{width:160px;text-align:right}
+.pk-split-foot{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.pk-split-sp{flex:1}
+.pk-split-left{font-size:12px;color:#9a6100;font-weight:600}
+.pk-split-left.pk-split-ok{color:var(--color-pk-navy,#1f5e4e)}
+.pk-split-err{font-size:12px;color:#b42318;font-weight:600}
+.pk-split-save:disabled{opacity:.5;cursor:not-allowed}
+.pk-split-amount{height:36px;padding:0 10px;border:1px solid var(--color-pk-line,#d9dee3);border-radius:8px;background:#fff;font-size:13px}
+.pk-split-del{width:32px;height:32px;border:1px solid var(--color-pk-line,#d9dee3);border-radius:8px;background:#fff;color:#8a8a8a;font-size:18px;line-height:1;cursor:pointer}
+.pk-split-del:hover{color:#b42318;border-color:#b42318}
