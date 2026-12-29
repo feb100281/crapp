@@ -1025,3 +1025,7 @@ div.pk-ob-st-approved { background: rgba(16, 185, 129, .08); border-color: rgba(
 .cx-ob-st-approved { background: rgba(26, 122, 94, .1); color: var(--cx-ok); }
 .cx-ob-tot td { font-weight: 600; border-bottom: 0; background: var(--cx-soft); }
 @media (max-width: 900px) { .cx-ob-kpis { flex-wrap: wrap; } .cx-ob-kpis > * { flex: 1 1 45%; } .cx-ob-table th:nth-child(n+3):not(:last-child), .cx-ob-table td:nth-child(n+3):not(:last-child) { display: none; } }
+.pk-ob-ro { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; padding: 8px 14px; border-radius: 10px; background: var(--color-base-100, #f3f4f6); color: var(--color-base-600, #4b5563); font-size: 13px; }
+.dark .pk-ob-ro { background: var(--color-base-800, #1f2937); color: var(--color-base-300, #d1d5db); }
+#pk-ob-form input:disabled, #pk-ob-form select:disabled { background: var(--color-base-50, #f9fafb); color: var(--color-base-600, #4b5563); cursor: default; opacity: 1; }
+.dark #pk-ob-form input:disabled, .dark #pk-ob-form select:disabled { background: var(--color-base-900, #111827); color: var(--color-base-300, #d1d5db); }

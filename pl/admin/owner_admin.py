@@ -144,8 +144,10 @@ class BudgetOwnerAdmin(AppModelAdmin):
                  "vat": "none" if l.vat_free else ("1" if l.with_vat else "0"),
                  "months": [("" if not x else (int(x) if float(x).is_integer() else x)) for x in l.values()]}
                 for l in lines]
-        rows.append({"name": "", "account": None, "dept": default_dept.pk if default_dept else None, "vat": "1",
-                     "note": "", "months": [""] * 12})
+        read_only = bool(v and v.locked) or owner_locked or not self.has_change_permission(request)
+        if not read_only:
+            rows.append({"name": "", "account": None, "dept": default_dept.pk if default_dept else None, "vat": "1",
+                         "note": "", "months": [""] * 12})
         # что ушло в бюджет P&L: по статьям, без НДС
         to_pl = []
         if v:
@@ -172,7 +174,7 @@ class BudgetOwnerAdmin(AppModelAdmin):
             "empty_accounts": empty_accounts,
             **self.admin_site.each_context(request), "opts": self.model._meta, "owner": owner, "versions": versions,
             "v": v, "accounts": accounts, "depts": depts, "rows": rows, "months": MONTHS, "to_pl": to_pl,
-            "locked": bool(v and v.locked) or owner_locked, "v_locked": bool(v and v.locked), "appr": appr,
+            "locked": read_only, "v_locked": bool(v and v.locked), "appr": appr,
             "can_approve": request.user.has_perm("pl.approve_owner_budget"),
             "can_change": self.has_change_permission(request), "title": f"Бюджет «{owner.name}»: ввод",
             "report_url": reverse("admin:pl_budgetowner_report", args=[owner.pk]),

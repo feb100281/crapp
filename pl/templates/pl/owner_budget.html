@@ -18,7 +18,7 @@
     {% if appr %}<div class="pk-ob-status pk-ob-st-{{ appr.status|lower }}"><form method="post" class="pk-ob-status-f">{% csrf_token %}<input type="hidden" name="v" value="{{ v.pk|unlocalize }}">
         <span class="material-symbols-outlined">{% if appr.status == 'APPROVED' %}verified{% elif appr.status == 'SUBMITTED' %}hourglass_top{% else %}edit_note{% endif %}</span>
         <span><b>Статус: {{ appr.label }}</b>{% if appr.approved_by %} · {{ appr.approved_by }}{% endif %}
-            <em>{% if appr.status == 'APPROVED' %}Строки закрыты для правок. Чтобы изменить — «Вернуть в работу».{% elif appr.status == 'SUBMITTED' %}Ждёт утверждения; править строки ещё можно.{% else %}Внесите строки и нажмите «Сдать на утверждение».{% endif %}</em></span>
+            <em>{% if appr.status == 'APPROVED' %}Строки закрыты для правок.{% if can_approve %} Чтобы изменить — «Вернуть в работу».{% endif %}{% elif appr.status == 'SUBMITTED' %}Ждёт утверждения{% if can_change %}; править строки ещё можно{% endif %}.{% elif can_change %}Внесите строки и нажмите «Сдать на утверждение».{% else %}Держатель ещё вносит бюджет.{% endif %}</em></span>
         <span style="flex:1"></span>
         {% if appr.status == 'DRAFT' and can_change %}<button name="status" value="submit" class="pk-btn">Сдать на утверждение</button>{% endif %}
         {% if appr.status != 'APPROVED' and can_approve %}<button name="status" value="approve" class="pk-btn pk-btn-primary"><span class="material-symbols-outlined">verified</span>Утвердить</button>{% endif %}
@@ -28,6 +28,7 @@
     {% else %}
     {% if empty_accounts %}<div class="pk-ob-unplanned"><span class="material-symbols-outlined">warning</span><span><b>Не запланированы статьи держателя:</b> {% for a in empty_accounts %}<i>{{ a.code }} {{ a.name }}{% if a.fact %} · факт 12 мес. {{ a.fact }}{% endif %}</i>{% endfor %}<em>Пока строк нет, план по ним считается по правилам от факта.</em></span></div>{% endif %}
     <form method="post" id="pk-ob-form">{% csrf_token %}<input type="hidden" name="v" value="{{ v.pk|unlocalize }}">
+    {% if not can_change %}<div class="pk-ob-ro"><span class="material-symbols-outlined">visibility</span>Только просмотр: бюджет можно смотреть и скачать в PDF («Документ и PDF»), менять — нет.</div>{% endif %}
     {% if v_locked %}<div class="pk-dd-empty">Бюджет года утверждён — верните его в черновик, чтобы менять.</div>{% endif %}
     <div class="pk-card pk-own-wrap">
         <table class="pk-cf-table pk-pl-table pk-ob">
