@@ -817,7 +817,54 @@ class EmployeeAdmin(RebuildMixin, AppModelAdmin):
 
     @admin.display(description="Начислено всего, ₽", ordering="_sum")
     def accrued(self, obj):
-        return money_cell(obj._sum or 0)
+        from django.urls import reverse
+
+        url = reverse("admin:pl_employee_payroll", args=[obj.pk])
+        return format_html('<a href="{}" title="Начисления по месяцам">{}</a>', url, money_cell(obj._sum or 0))
+
+    def get_urls(self):
+        from django.urls import path
+
+        return [path("<int:pk>/payroll/", self.admin_site.admin_view(self.payroll_view), name="pl_employee_payroll"),
+                *super().get_urls()]
+
+    def payroll_view(self, request, pk):
+        """Начисления сотрудника по месяцам: зарплата, взносы, ГПХ, подразделение по ведомости."""
+        from collections import defaultdict
+
+        from django.shortcuts import get_object_or_404
+        from django.template.response import TemplateResponse
+
+        from ..services.build import Depts1C, clean_dept_1c
+
+        emp = get_object_or_404(Employee, pk=pk)
+        kinds = [("PAYROLL", "Зарплата"), ("CONTRIB", "Взносы"), ("GPH", "ГПХ"), ("GPH_FEE", "Взносы с ГПХ")]
+        by = defaultdict(lambda: defaultdict(float))
+        dept = {}
+        for period, kind, amount, d1c in emp.payroll.order_by("period").values_list("period", "kind", "amount", "dept_1c"):
+            by[period][kind] += amount or 0
+            if d1c:
+                dept[period] = d1c
+        used = [k for k, _ in kinds if any(by[p].get(k) for p in by)]
+        finder = Depts1C()
+        years = defaultdict(list)
+        for period in sorted(by, reverse=True):
+            d1c = dept.get(period, "")
+            ours = emp.department.name if emp.department_id else (finder.find(d1c).name if d1c and finder.find(d1c)
+                                                                  else "Не распределено")
+            vals = [by[period].get(k, 0) for k in used]
+            years[period.year].append({"period": period, "cells": [money_cell(v) for v in vals],
+                                       "total": money_cell(sum(vals)), "d1c": clean_dept_1c(d1c) if d1c else "—",
+                                       "pl": ours})
+        blocks = []
+        for y in sorted(years, reverse=True):
+            tot = [sum(by[p].get(k, 0) for p in by if p.year == y) for k in used]
+            blocks.append({"year": y, "rows": years[y], "cells": [money_cell(v) for v in tot],
+                           "total": money_cell(sum(tot))})
+        return TemplateResponse(request, "pl/staff_payroll.html", {
+            **self.admin_site.each_context(request), "title": f"{emp.name} — начисления по месяцам",
+            "opts": self.model._meta, "emp": emp, "heads": [n for k, n in kinds if k in used], "blocks": blocks,
+            "back": request.META.get("HTTP_REFERER") or ""})
 
 
 # ----------------------------------------------------------------------

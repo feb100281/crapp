@@ -102,6 +102,16 @@ class CashMap:
         return self._shares([c for c, _ in maps]), vat, "по привязке статей ДДС"
 
 
+from .build import CONTRIB, GPH_ACC, GPH_FEE_ACC, SALARY  # noqa: E402
+
+def _code(c: str) -> str:
+    top, sub = c.split(".")
+    return f"{top}{int(sub):03}"
+
+
+NO_VAT_CODES = tuple(_code(c) for c in (SALARY, CONTRIB, GPH_ACC, GPH_FEE_ACC))   # зарплата, взносы, ГПХ — без НДС
+
+
 def cash_depts(v: BudgetVersion) -> list[str]:
     """Подразделения бюджета денег: есть бюджет P&L и не закрыты до начала года."""
     import datetime
@@ -139,6 +149,9 @@ def dept_plans(v: BudgetVersion, cm: CashMap | None = None, only: str | None = N
         data[d][code][m - 1] += x or 0.0
         names[code], sections[code] = name, sec
 
+    from .budget import owner_cash
+
+    owners = owner_cash(v)
     plans, gaps = {}, defaultdict(lambda: defaultdict(_zero))
     gap_names, explain = {}, {}
     vat_out, vat_in = _zero(), _zero()
@@ -153,14 +166,22 @@ def dept_plans(v: BudgetVersion, cm: CashMap | None = None, only: str | None = N
             lag = t.lag if t else 0
             if t is not None and sections[code] != Section.REVENUE:
                 vat = t.with_vat
-            if code.startswith("2401"):
+            if code in NO_VAT_CODES:                         # зарплата и взносы — без НДС
                 vat = False
             if code == "2401002" and t is None:
                 lag = 1
-            gross = [x * (1 + rates[i]) if vat else x for i, x in enumerate(vals)]
-            for i, x in enumerate(vals):
-                if vat:
-                    (vat_out if x > 0 else vat_in)[i] += abs(x) * rates[i]
+            own = owners.get((d, code))
+            if own:                                        # бюджет держателя: платёж как введён
+                gross = [own["fixed"][i] + own["net_open"][i] * ((1 + rates[i]) if vat else 1) for i in range(12)]
+                for i, x in enumerate(vals):
+                    tax = gross[i] - x
+                    if abs(tax) >= 0.01:
+                        (vat_out if x > 0 else vat_in)[i] += abs(tax)
+            else:
+                gross = [x * (1 + rates[i]) if vat else x for i, x in enumerate(vals)]
+                for i, x in enumerate(vals):
+                    if vat:
+                        (vat_out if x > 0 else vat_in)[i] += abs(x) * rates[i]
             shifted = [gross[(i - lag) % 12] for i in range(12)]
             if not targets:
                 gaps[d][code] = [a + b for a, b in zip(gaps[d][code], shifted)]
@@ -315,7 +336,7 @@ def vat_flags(v: BudgetVersion, codes, cm: CashMap | None = None) -> dict[str, b
         if sec == Section.REVENUE:
             out[code] = True
             continue
-        if code.startswith(NON_CASH) or code.startswith("2401") or sec == Section.TAX:
+        if code.startswith(NON_CASH) or code in NO_VAT_CODES or sec == Section.TAX:
             out[code] = False
             continue
         t = cm.term(code)

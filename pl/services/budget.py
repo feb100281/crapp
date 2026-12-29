@@ -275,6 +275,40 @@ def _month_cover(c, year: int) -> list[float]:
     return out
 
 
+def owner_cash(v: BudgetVersion) -> dict[tuple, dict]:
+    """Строки держателей для бюджета денег: (подразделение, счёт) → суммы с НДС как введены и без НДС.
+    «без НДС» — НДС к оплате добавится по настройке статьи (none), «не облагается» и «с НДС» — как введено."""
+    from ..models_owner import OwnerBudgetLine
+
+    out: dict[tuple, dict] = {}
+    for ln in OwnerBudgetLine.objects.filter(version=v).select_related("account", "department"):
+        sign = 1 if ln.account.section == Section.REVENUE else -1
+        cell = out.setdefault((ln.department.name, ln.account.code),
+                              {"fixed": [0.0] * 12, "net_open": [0.0] * 12})
+        for i, x in enumerate(ln.values()):
+            if ln.with_vat or ln.vat_free:
+                cell["fixed"][i] += sign * x                  # сумма платежа известна
+            else:
+                cell["net_open"][i] += sign * x               # НДС сверху — по статье
+    return out
+
+
+def owner_cells(v: BudgetVersion) -> dict[tuple, list]:
+    """Строки бюджетодержателей → (подразделение, счёт) → 12 сумм без НДС со знаком P&L."""
+    from ..models_owner import OwnerBudgetLine
+    from .vat import rate_on
+
+    k = [1 + rate_on(date(v.year, m, 1)) / 100 for m in range(1, 13)]
+    out: dict[tuple, list] = {}
+    for ln in OwnerBudgetLine.objects.filter(version=v).select_related("account", "department"):
+        sign = 1 if ln.account.section == Section.REVENUE else -1
+        key = (ln.department.name, ln.account.code)
+        vals = out.setdefault(key, [0.0] * 12)
+        for i, x in enumerate(ln.values()):
+            vals[i] += sign * (x / k[i] if ln.with_vat and not ln.vat_free else x)
+    return out
+
+
 class Engine:
     def __init__(self, v: BudgetVersion):
         self.v = v
@@ -285,6 +319,10 @@ class Engine:
         self.cells = defaultdict(dict)
         for c in v.cells.select_related("department", "account"):
             self.cells[(c.department.name, c.account.code)][c.month] = float(c.amount)
+        self.owner_keys = set()
+        for key, vals in owner_cells(v).items():           # бюджет держателя важнее правил и ручных сумм
+            self.cells[key] = {m: x for m, x in enumerate(vals, start=1)}
+            self.owner_keys.add(key)
         self.lines = list(v.lines.select_related("department", "account", "account__parent", "ref_account"))
         self.campaigns = list(MarketingCampaign.objects.exclude(status=CampaignStatus.CANCEL)
                               .filter(date_to__gte=date(v.year, 1, 1), date_from__lte=date(v.year, 12, 31))

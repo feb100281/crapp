@@ -252,8 +252,15 @@ def dashboard_callback(request, context):
             hero_pl = _hp()
     except DatabaseError:
         pass
+    hero_owner = None
+    try:
+        from pl.services.owner_book import card as owner_card
+
+        hero_owner = owner_card(user)
+    except DatabaseError:
+        pass
     context.update({
-        "hero_dds": hero_dds, "hero_pl": hero_pl,
+        "hero_dds": hero_dds, "hero_pl": hero_pl, "hero_owner": hero_owner,
         "pulse": pulse, "pulse_full": pulse_full, "owner": owner, "sales_to": _sales_to() if pulse else None,
         "pulse_title": __import__("pl.services.pulse", fromlist=["title"]).title(),
         "pulse_send_url": reverse("admin:pl_pulse_send") if can_send else "",

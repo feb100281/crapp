@@ -1,0 +1,64 @@
+{% extends "admin/base_site.html" %}
+{% load l10n %}
+{% block content %}
+<div class="pk-cf-page pk-pl-strict">
+    <div class="pk-hero">
+        <div class="pk-hero-title">Бюджет «{{ owner.name }}»: план-факт {% if year %}{{ year|unlocalize }}{% endif %}</div>
+        <div class="pk-hero-sub">{% if owner.person %}Ответственный: {{ owner.person }}. {% endif %}₽ без НДС, расходы плюсом. Отклонение = факт − план по закрытым месяцам{% if last_label %} (факт загружен по {{ last_label }}){% endif %}; плюс — перерасход.</div>
+    </div>
+    <form method="get" class="pk-export-bar" style="justify-content:flex-start;gap:10px">
+        <select class="pk-select" onchange="location.href=this.value">
+            {% for o in owners %}<option value="{% url 'admin:pl_budgetowner_report' o.pk %}?v={{ v.pk|unlocalize }}"{% if o.pk == owner.pk %} selected{% endif %}>{{ o.name }}</option>{% endfor %}
+        </select>
+        <select name="v" class="pk-select" onchange="this.form.submit()">
+            {% for x in versions %}<option value="{{ x.pk|unlocalize }}"{% if x.pk == v.pk %} selected{% endif %}>{{ x.year|unlocalize }} · {{ x.name }}{% if x.is_main %} (основной){% endif %}</option>{% endfor %}
+        </select>
+        <select name="dept" class="pk-select" onchange="this.form.submit()">
+            <option value="">Все подразделения</option>
+            {% for d in depts %}<option value="{{ d }}"{% if d == dept %} selected{% endif %}>{{ d }}</option>{% endfor %}
+        </select>
+        <div class="pk-seg">
+            <a href="?v={{ v.pk|unlocalize }}{% if dept %}&dept={{ dept|urlencode }}{% endif %}" class="pk-seg-item{% if mode == 'q' %} pk-seg-active{% endif %}">Кварталы</a>
+            <a href="?v={{ v.pk|unlocalize }}&m=m{% if dept %}&dept={{ dept|urlencode }}{% endif %}" class="pk-seg-item{% if mode == 'm' %} pk-seg-active{% endif %}">Месяцы</a>
+        </div>
+        <span style="flex:1"></span>
+        <a href="?v={{ v.pk|unlocalize }}{% if dept %}&dept={{ dept|urlencode }}{% endif %}&export=pdf" class="pk-btn"><span class="material-symbols-outlined">picture_as_pdf</span>PDF</a>
+        <a href="?v={{ v.pk|unlocalize }}{% if mode == 'm' %}&m=m{% endif %}{% if dept %}&dept={{ dept|urlencode }}{% endif %}&export=xlsx" class="pk-btn pk-btn-excel"><span class="material-symbols-outlined">download</span>Excel</a>
+        <a href="{{ change_url }}" class="pk-btn"><span class="material-symbols-outlined">edit</span>Статьи держателя</a>
+    </form>
+    {% if empty %}<div class="pk-dd-empty">{{ empty }}</div>
+    {% elif no_accounts %}<div class="pk-dd-empty">За держателем пока нет статей — добавьте их кнопкой «Статьи держателя».</div>
+    {% elif not rows %}<div class="pk-dd-empty">По статьям держателя нет ни плана, ни факта за {{ year|unlocalize }} год.</div>
+    {% else %}
+    <div class="pk-card pk-own-wrap">
+        <table class="pk-cf-table pk-pl-table pk-own">
+            <thead>
+                <tr><th rowspan="2" class="pk-own-name">Статья</th>
+                    {% for p in pers %}<th colspan="3" class="pk-own-per{% if p.year %} pk-own-year{% endif %}">{{ p.label }}</th>{% endfor %}</tr>
+                <tr>{% for p in pers %}<th class="pk-num">план</th><th class="pk-num">факт</th><th class="pk-num pk-own-dev">откл.</th>{% endfor %}</tr>
+            </thead>
+            <tbody>
+                {% for r in rows %}
+                <tr>
+                    <td class="pk-own-name"><span class="pk-mini-note">{{ r.code }}</span> {{ r.name }}</td>
+                    {% for c in r.cells %}
+                    <td class="pk-num{% if c.year %} pk-own-year{% endif %}">{{ c.plan }}</td>
+                    <td class="pk-num{% if c.year %} pk-own-year{% endif %}">{{ c.fact }}</td>
+                    <td class="pk-num pk-own-dev{% if c.over %} pk-own-over{% elif c.under %} pk-own-under{% endif %}{% if c.year %} pk-own-year{% endif %}"{% if c.partial %} title="План на дату: только закрытые месяцы"{% endif %}>{{ c.dev }}{% if c.pct %}<div class="pk-mini-note">{{ c.pct }}</div>{% endif %}</td>
+                    {% endfor %}
+                </tr>
+                {% endfor %}
+                <tr class="pk-cf-total">
+                    <td class="pk-own-name"><b>ИТОГО</b></td>
+                    {% for c in total %}
+                    <td class="pk-num{% if c.year %} pk-own-year{% endif %}"><b>{{ c.plan }}</b></td>
+                    <td class="pk-num{% if c.year %} pk-own-year{% endif %}"><b>{{ c.fact }}</b></td>
+                    <td class="pk-num pk-own-dev{% if c.over %} pk-own-over{% elif c.under %} pk-own-under{% endif %}{% if c.year %} pk-own-year{% endif %}"><b>{{ c.dev }}</b>{% if c.pct %}<div class="pk-mini-note">{{ c.pct }}</div>{% endif %}</td>
+                    {% endfor %}
+                </tr>
+            </tbody>
+        </table>
+    </div>
+    {% endif %}
+</div>
+{% endblock %}

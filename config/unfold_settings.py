@@ -33,7 +33,7 @@ UNFOLD_SETTINGD = {
     },
     "STYLES": [
         lambda request: static("css/output.css"),
-        lambda request: static("css/cosmo.css") + "?v=105",  # сбросить кэш браузера при правках
+        lambda request: static("css/cosmo.css") + "?v=111",  # сбросить кэш браузера при правках
     ],
     "SIDEBAR": {
         "show_search": True,
@@ -153,6 +153,8 @@ UNFOLD_SETTINGD = {
                 "collapsible": True,
                 "items": [
                     {"title": "Бюджеты и сценарии", "icon": "request_quote", "link": reverse_lazy("admin:pl_budgetversion_changelist"), "permission": view("pl.budgetversion")},
+                    {"title": "Бюджетодержатели", "icon": "account_tree", "link": reverse_lazy("admin:pl_budgetowner_changelist"), "permission": view("pl.budgetowner")},
+                    {"title": "Бюджеты держателей", "icon": "description", "link": reverse_lazy("admin:pl_budgetowner_book"), "permission": view("pl.budgetowner")},
                     {"title": "Календарь маркетинга", "icon": "calendar_month", "link": reverse_lazy("admin:pl_marketingcampaign_calendar"), "permission": view("pl.marketingcampaign")},
                     {"title": "Условия оплат", "icon": "schedule", "link": reverse_lazy("admin:pl_cashterm_changelist"), "permission": view("pl.cashterm")},
                     {"title": "Рассылка", "icon": "send", "link": reverse_lazy("admin:pl_pulse_send"), "permission": view("pl.notifyrecipient")},

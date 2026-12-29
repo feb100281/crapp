@@ -653,3 +653,4 @@ from .models_budget import (  # noqa: E402,F401 — бюджет и календ
 )
 from .models_notify import AlertSent, NotifyRecipient, NotifySend  # noqa: E402,F401
 from .models_capex import Asset, AssetCategory, AssetPayment, LifeMode  # noqa: E402,F401
+from .models_owner import BudgetOwner, OwnerAccount, OwnerApproval, OwnerBudgetLine, OwnerSkip  # noqa: E402,F401

@@ -1,0 +1,171 @@
+{% extends "admin/base_site.html" %}
+{% load l10n %}
+{% block content %}
+<div class="pk-cf-page pk-pl-strict">
+    <div class="pk-hero">
+        <div class="pk-hero-title">Бюджет «{{ owner.name }}»{% if v %} на {{ v.year|unlocalize }}{% endif %}</div>
+        <div class="pk-hero-sub">Строки — в терминах держателя. Суммы вводите как дали. Колонка «НДС»: «с НДС» — сумма с НДС; «без НДС (+НДС)» — сумма без НДС, в деньгах НДС добавится по настройке статьи; «НДС нет» — поставщик без НДС, сумма одна и та же в P&amp;L и в деньгах. При сохранении строки одной статьи складываются, переводятся в «без НДС» и встают в бюджет P&amp;L ручными суммами по месяцам — правило статьи для этого подразделения больше не считается.</div>
+    </div>
+    <div class="pk-export-bar" style="justify-content:flex-start;gap:10px">
+        <form method="get"><select name="v" class="pk-select" onchange="this.form.submit()">
+            {% for x in versions %}<option value="{{ x.pk|unlocalize }}"{% if x.pk == v.pk %} selected{% endif %}>{{ x.year|unlocalize }} · {{ x.name }}{% if x.is_main %} (основной){% endif %}</option>{% endfor %}
+        </select></form>
+        <span style="flex:1"></span>
+        <a href="{% url 'admin:pl_budgetowner_book' %}?v={{ v.pk|unlocalize }}&owner={{ owner.pk|unlocalize }}" class="pk-btn"><span class="material-symbols-outlined">description</span>Документ и PDF</a>
+        <a href="{{ report_url }}?v={{ v.pk|unlocalize }}" class="pk-btn"><span class="material-symbols-outlined">monitoring</span>План-факт</a>
+        <a href="{{ change_url }}" class="pk-btn"><span class="material-symbols-outlined">edit</span>Статьи держателя</a>
+    </div>
+    {% if appr %}<div class="pk-ob-status pk-ob-st-{{ appr.status|lower }}"><form method="post" class="pk-ob-status-f">{% csrf_token %}<input type="hidden" name="v" value="{{ v.pk|unlocalize }}">
+        <span class="material-symbols-outlined">{% if appr.status == 'APPROVED' %}verified{% elif appr.status == 'SUBMITTED' %}hourglass_top{% else %}edit_note{% endif %}</span>
+        <span><b>Статус: {{ appr.label }}</b>{% if appr.approved_by %} · {{ appr.approved_by }}{% endif %}
+            <em>{% if appr.status == 'APPROVED' %}Строки закрыты для правок. Чтобы изменить — «Вернуть в работу».{% elif appr.status == 'SUBMITTED' %}Ждёт утверждения; править строки ещё можно.{% else %}Внесите строки и нажмите «Сдать на утверждение».{% endif %}</em></span>
+        <span style="flex:1"></span>
+        {% if appr.status == 'DRAFT' and can_change %}<button name="status" value="submit" class="pk-btn">Сдать на утверждение</button>{% endif %}
+        {% if appr.status != 'APPROVED' and can_approve %}<button name="status" value="approve" class="pk-btn pk-btn-primary"><span class="material-symbols-outlined">verified</span>Утвердить</button>{% endif %}
+        {% if appr.status == 'APPROVED' and can_approve or appr.status == 'SUBMITTED' and can_change %}<button name="status" value="draft" class="pk-btn">Вернуть в работу</button>{% endif %}
+    </form></div>{% endif %}
+    {% if not accounts %}<div class="pk-dd-empty">За держателем нет статей — добавьте их кнопкой «Статьи держателя».</div>
+    {% else %}
+    {% if empty_accounts %}<div class="pk-ob-unplanned"><span class="material-symbols-outlined">warning</span><span><b>Не запланированы статьи держателя:</b> {% for a in empty_accounts %}<i>{{ a.code }} {{ a.name }}{% if a.fact %} · факт 12 мес. {{ a.fact }}{% endif %}</i>{% endfor %}<em>Пока строк нет, план по ним считается по правилам от факта.</em></span></div>{% endif %}
+    <form method="post" id="pk-ob-form">{% csrf_token %}<input type="hidden" name="v" value="{{ v.pk|unlocalize }}">
+    {% if v_locked %}<div class="pk-dd-empty">Бюджет года утверждён — верните его в черновик, чтобы менять.</div>{% endif %}
+    <div class="pk-card pk-own-wrap">
+        <table class="pk-cf-table pk-pl-table pk-ob">
+            <thead><tr>
+                <th class="pk-ob-name">Строка</th><th>Статья P&amp;L</th><th>Подразделение</th><th>НДС</th>
+                {% for m in months %}<th class="pk-num">{{ m }}</th>{% if forloop.counter == 3 %}<th class="pk-num pk-ob-q">1 кв.</th>{% elif forloop.counter == 6 %}<th class="pk-num pk-ob-q">2 кв.</th>{% elif forloop.counter == 9 %}<th class="pk-num pk-ob-q">3 кв.</th>{% elif forloop.counter == 12 %}<th class="pk-num pk-ob-q">4 кв.</th>{% endif %}{% endfor %}
+                <th class="pk-num pk-ob-y">Год</th><th>Комментарий</th><th></th>
+            </tr></thead>
+            <tbody id="pk-ob-body">
+                {% for r in rows %}
+                <tr class="pk-ob-row">
+                    <td class="pk-ob-name"><input name="name" value="{{ r.name }}" placeholder="например, Подарки на 8 марта" class="pk-ob-in pk-ob-text"{% if locked %} disabled{% endif %}></td>
+                    <td><select name="account" class="pk-select pk-ob-sel"{% if locked %} disabled{% endif %}>
+                        <option value="">— статья —</option>
+                        {% for a in accounts %}<option value="{{ a.pk|unlocalize }}"{% if a.pk == r.account %} selected{% endif %}>{{ a.code }} {{ a.name }}</option>{% endfor %}
+                    </select></td>
+                    <td><select name="dept" class="pk-select pk-ob-sel"{% if locked %} disabled{% endif %}>
+                        {% for d in depts %}<option value="{{ d.pk|unlocalize }}"{% if d.pk == r.dept %} selected{% endif %}>{{ d.name }}</option>{% endfor %}
+                    </select></td>
+                    <td><select name="vat" class="pk-select pk-ob-vat"{% if locked %} disabled{% endif %}>
+                        <option value="1"{% if r.vat == "1" %} selected{% endif %} title="Введено с НДС — в P&amp;L без НДС, в деньгах как введено">с НДС</option>
+                        <option value="0"{% if r.vat == "0" %} selected{% endif %} title="Введено без НДС — в деньгах добавится НДС, если он есть по статье">без НДС (+НДС)</option>
+                        <option value="none"{% if r.vat == "none" %} selected{% endif %} title="Поставщик без НДС — и в P&amp;L, и в деньгах как введено">НДС нет</option>
+                    </select></td>
+                    {% for x in r.months %}<td><input name="m{{ forloop.counter }}" value="{{ x|unlocalize }}" inputmode="decimal" class="pk-ob-in pk-ob-num" data-m="{{ forloop.counter }}"{% if locked %} disabled{% endif %}></td>{% if forloop.counter|divisibleby:3 %}<td class="pk-num pk-ob-q" data-q="{{ forloop.counter }}"></td>{% endif %}{% endfor %}
+                    <td class="pk-num pk-ob-y"></td>
+                    <td><input name="note" value="{{ r.note }}" class="pk-ob-in pk-ob-text pk-ob-note"{% if locked %} disabled{% endif %}></td>
+                    <td>{% if not locked %}<button type="button" class="pk-split-del" title="Удалить строку">×</button>{% endif %}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+            <tfoot><tr class="pk-cf-total" id="pk-ob-total">
+                <td class="pk-ob-name"><b>ИТОГО (как введено)</b></td><td></td><td></td><td></td>
+                {% for m in months %}<td class="pk-num" data-tm="{{ forloop.counter }}"></td>{% if forloop.counter|divisibleby:3 %}<td class="pk-num pk-ob-q" data-tq="{{ forloop.counter }}"></td>{% endif %}{% endfor %}
+                <td class="pk-num pk-ob-y" data-ty="1"></td><td></td><td></td>
+            </tr></tfoot>
+        </table>
+    </div>
+    {% if not locked %}
+    <div class="pk-export-bar" style="justify-content:flex-start;gap:10px">
+        <button type="button" class="pk-btn" id="pk-ob-add">+ строка</button>
+        <span style="flex:1"></span>
+        <button class="pk-btn pk-btn-primary"><span class="material-symbols-outlined">save</span>Сохранить и пересчитать бюджет</button>
+    </div>
+    {% endif %}
+    </form>
+    {% if to_pl %}
+    <div class="pk-card" style="margin-top:14px;max-width:760px">
+        <div class="pk-bd-knobs-title">Ушло в бюджет P&amp;L (без НДС, за год)</div>
+        <table class="pk-cf-table pk-pl-table">
+            <thead><tr><th>Статья</th><th>Подразделение</th><th class="pk-num">Год, ₽ без НДС</th></tr></thead>
+            <tbody>{% for t in to_pl %}<tr><td><span class="pk-mini-note">{{ t.code }}</span> {{ t.name }}</td><td>{{ t.dept }}</td><td class="pk-num">{{ t.year }}</td></tr>{% endfor %}</tbody>
+        </table>
+    </div>
+    {% endif %}
+    {% endif %}
+</div>
+<script>
+(function () {
+    const body = document.getElementById("pk-ob-body");
+    if (!body) return;
+    const num = (v) => {
+        let s = String(v || "").replace(/\s/g, "");
+        s = s.includes(".") ? s.replace(/,/g, "") : s.replace(",", ".");
+        return parseFloat(s) || 0;
+    };
+    const fmt = (v) => Math.round(v) ? Math.round(v).toLocaleString("ru-RU") : "";
+    function recalc() {
+        const tm = Array(13).fill(0);
+        body.querySelectorAll(".pk-ob-row").forEach((tr) => {
+            let y = 0, q = 0;
+            tr.querySelectorAll(".pk-ob-num").forEach((inp) => {
+                const m = +inp.dataset.m, x = num(inp.value);
+                tm[m] += x; y += x; q += x;
+                if (m % 3 === 0) { tr.querySelector('[data-q="' + m + '"]').textContent = fmt(q); q = 0; }
+            });
+            tr.querySelector(".pk-ob-y").textContent = fmt(y);
+        });
+        let y = 0, q = 0;
+        for (let m = 1; m <= 12; m++) {
+            document.querySelector('[data-tm="' + m + '"]').textContent = fmt(tm[m]);
+            y += tm[m]; q += tm[m];
+            if (m % 3 === 0) { document.querySelector('[data-tq="' + m + '"]').textContent = fmt(q); q = 0; }
+        }
+        document.querySelector('[data-ty="1"]').textContent = fmt(y);
+    }
+    body.addEventListener("input", recalc);
+    body.addEventListener("click", (e) => {
+        const del = e.target.closest(".pk-split-del");
+        if (!del) return;
+        const rows = body.querySelectorAll(".pk-ob-row");
+        const tr = del.closest("tr");
+        if (rows.length > 1) tr.remove();
+        else tr.querySelectorAll("input").forEach((i) => (i.value = ""));
+        recalc();
+    });
+    const add = document.getElementById("pk-ob-add");
+    if (add) add.addEventListener("click", () => {
+        const tr = newRow();
+        recalc();
+        tr.querySelector('input[name="name"]').focus();
+    });
+    function newRow() {
+        const last = body.querySelector(".pk-ob-row:last-child");
+        const tr = last.cloneNode(true);
+        tr.querySelectorAll("input").forEach((i) => (i.value = ""));
+        tr.querySelector('select[name="account"]').value = "";
+        body.appendChild(tr);
+        return tr;
+    }
+    // вставка блока из Excel: в «Строку» — название и месяцы, в месяц — суммы с этого месяца
+    body.addEventListener("paste", (e) => {
+        const inp = e.target.closest("input");
+        const text = (e.clipboardData || window.clipboardData).getData("text");
+        if (!inp || !/[\t\n]/.test(text.trim())) return;
+        e.preventDefault();
+        const lines = text.replace(/\r/g, "").replace(/\n+$/, "").split("\n");
+        let tr = inp.closest(".pk-ob-row");
+        const intoName = inp.name === "name";
+        const start = intoName ? 1 : +inp.dataset.m;
+        lines.forEach((line, i) => {
+            if (i > 0) tr = tr.nextElementSibling || newRow();
+            let cells = line.split("\t");
+            if (intoName) {
+                tr.querySelector('input[name="name"]').value = cells[0].trim();
+                cells = cells.slice(1);
+                if (cells.length >= 14) cells = cells.slice(1, 13);       // «потрачено» и «итого» по краям
+                else if (cells.length === 13) cells = cells.slice(1);
+            }
+            cells.slice(0, 13 - start).forEach((v, k) => {
+                const cell = tr.querySelector('.pk-ob-num[data-m="' + (start + k) + '"]');
+                if (cell) cell.value = num(v) ? String(num(v)) : "";
+            });
+        });
+        if (body.querySelector(".pk-ob-row:last-child input[name=name]").value) newRow();
+        recalc();
+    });
+    recalc();
+})();
+</script>
+{% endblock %}

@@ -1,0 +1,58 @@
+{% extends "admin/base_site.html" %}
+{% load l10n %}
+{% block content %}
+<div class="pk-cf-page">
+    <div class="pk-hero">
+        <div class="pk-hero-title">Бюджеты держателей{% if v %} на {{ v.year|unlocalize }} год{% endif %}</div>
+        <div class="pk-hero-sub">Бюджет денег: как платим, с НДС, если он есть. Документ ниже — то же, что в PDF.</div>
+    </div>
+    {% if not v %}<div class="pk-dd-empty">Нет ни одного бюджета</div>{% else %}
+    <form method="get" class="pk-export-bar" style="justify-content:flex-start;gap:10px">
+        <select name="v" class="pk-select" onchange="this.form.submit()">
+            {% for x in versions %}<option value="{{ x.pk|unlocalize }}"{% if x.pk == v.pk %} selected{% endif %}>{{ x.year|unlocalize }} · {{ x.name }}{% if x.is_main %} (основной){% endif %}</option>{% endfor %}
+        </select>
+        <select name="owner" class="pk-select" onchange="this.form.submit()">
+            <option value="">Все держатели · {{ total }}</option>
+            {% for o in owners %}<option value="{{ o.pk|unlocalize }}"{% if o.pk|stringformat:"s" == owner %} selected{% endif %}>{{ o.name }} · {{ o.year }} · {{ o.status }}</option>{% endfor %}
+        </select>
+        <span style="flex:1"></span>
+        <a href="?{{ q }}&fmt=pdf" class="pk-btn"><span class="material-symbols-outlined">picture_as_pdf</span>PDF</a>
+        <a href="?{{ q }}&fmt=xlsx" class="pk-btn pk-btn-excel"><span class="material-symbols-outlined">download</span>Excel</a>
+    </form>
+
+    {% if cov.count %}
+    <details class="pk-card pk-ob-gaps"{% if cov.count <= 12 %} open{% endif %}>
+        <summary><span class="material-symbols-outlined">warning</span><b>Не запланировано держателями — статей: {{ cov.count }}</b>
+            <em>в бюджете P&amp;L по ним {{ cov.plan }} ₽ без НДС — посчитано по правилам от факта {{ cov.window }}</em></summary>
+        <table class="pk-cf-table pk-ob-gap-table">
+            <thead><tr><th>Статья</th><th>Держатель</th><th class="pk-num">Факт за 12 мес.</th><th class="pk-num">План по правилам</th><th></th></tr></thead>
+            <tbody>
+            {% for r in cov.empty %}
+                <tr class="pk-ob-gap-empty"><td><span class="pk-ob-code">{{ r.code }}</span> {{ r.name }}</td>
+                    <td><a class="pk-cf-link" href="{% url 'admin:pl_budgetowner_budget' r.owner_id %}?v={{ v.pk|unlocalize }}">{{ r.owner }}</a> <span class="pk-ob-tag">строк нет</span></td>
+                    <td class="pk-num">{{ r.fact }}</td><td class="pk-num">{{ r.plan }}</td><td></td></tr>
+            {% endfor %}
+            {% for r in cov.free %}
+                <tr><td><span class="pk-ob-code">{{ r.code }}</span> {{ r.name }}</td>
+                    <td><span class="pk-ob-tag pk-ob-tag-free">нет держателя</span></td>
+                    <td class="pk-num">{{ r.fact }}</td><td class="pk-num">{{ r.plan }}</td>
+                    <td>{% if can_change %}<form method="post" style="margin:0">{% csrf_token %}<input type="hidden" name="v" value="{{ v.pk|unlocalize }}"><input type="hidden" name="account" value="{{ r.account_id|unlocalize }}"><button name="do" value="skip" class="pk-ob-skip" title="ФОТ, себестоимость, амортизация и т.п. — план по правилам, держатель не нужен">по правилам</button></form>{% endif %}</td></tr>
+            {% endfor %}
+            </tbody>
+        </table>
+        <div class="pk-mini-note">«Строк нет» — статья закреплена, но держатель её ещё не внёс. «Нет держателя» — закрепите статью в карточке держателя или отметьте «по правилам», если её никто не планирует вручную.</div>
+    </details>
+    {% endif %}
+    {% if skipped %}
+    <details class="pk-card pk-ob-gaps pk-ob-skipped">
+        <summary><span class="material-symbols-outlined">rule</span>Планируются по правилам, без держателя: {{ skipped|length }}</summary>
+        <div class="pk-ob-skip-list">{% for s in skipped %}<form method="post">{% csrf_token %}<input type="hidden" name="v" value="{{ v.pk|unlocalize }}"><input type="hidden" name="account" value="{{ s.account_id|unlocalize }}"><span>{{ s.account.code }} {{ s.account.name }}</span>{% if can_change %}<button name="do" value="unskip" title="Вернуть в список «не запланировано»">×</button>{% endif %}</form>{% endfor %}</div>
+    </details>
+    {% endif %}
+
+    {% if owners %}
+    <iframe class="pk-ob-doc" src="?{{ q }}&fmt=html" title="Бюджет" onload="this.style.height=(this.contentWindow.document.body.scrollHeight+40)+'px'"></iframe>
+    {% else %}<div class="pk-dd-empty">Держатели ещё не внесли бюджет на {{ v.year|unlocalize }} год.</div>{% endif %}
+    {% endif %}
+</div>
+{% endblock %}

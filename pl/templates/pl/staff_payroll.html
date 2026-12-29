@@ -1,0 +1,43 @@
+{% extends "admin/base_site.html" %}
+{% block content %}
+<div class="pk-cf-page pk-pl-strict">
+    <div class="pk-export-bar" style="justify-content:space-between">
+        <div>
+            <div class="pk-bd-knobs-title" style="margin:0">{{ emp.name }}</div>
+            <div class="pk-mini-note">{{ emp.position|default:"" }}{% if emp.department %} · закреплён за «{{ emp.department }}»{% endif %}</div>
+        </div>
+        {% if back %}<a href="{{ back }}" class="pk-btn"><span class="material-symbols-outlined">arrow_back</span>Назад</a>{% endif %}
+    </div>
+    {% if not blocks %}<div class="pk-dd-empty">В загруженных ведомостях начислений нет.</div>{% endif %}
+    {% for b in blocks %}
+    <div class="pk-card" style="margin-top:12px">
+        <table class="pk-cf-table pk-pl-table">
+            <thead><tr>
+                <th>Месяц</th>
+                {% for h in heads %}<th class="pk-num">{{ h }}</th>{% endfor %}
+                <th class="pk-num">Итого</th>
+                <th>Подразделение в 1С</th>
+                <th>В P&amp;L</th>
+            </tr></thead>
+            <tbody>
+                {% for r in b.rows %}
+                <tr>
+                    <td>{{ r.period|date:"m.Y" }}</td>
+                    {% for c in r.cells %}<td class="pk-num">{{ c }}</td>{% endfor %}
+                    <td class="pk-num"><b>{{ r.total }}</b></td>
+                    <td class="pk-mini-note">{{ r.d1c }}</td>
+                    <td>{{ r.pl }}</td>
+                </tr>
+                {% endfor %}
+                <tr class="pk-cf-total">
+                    <td><b>{{ b.year|stringformat:"d" }} год</b></td>
+                    {% for c in b.cells %}<td class="pk-num"><b>{{ c }}</b></td>{% endfor %}
+                    <td class="pk-num"><b>{{ b.total }}</b></td>
+                    <td></td><td></td>
+                </tr>
+            </tbody>
+        </table>
+    </div>
+    {% endfor %}
+</div>
+{% endblock %}

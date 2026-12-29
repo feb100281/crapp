@@ -135,6 +135,34 @@
     </div>
     {% endif %}
 
+    {# ---------------- бюджеты держателей ---------------- #}
+    {% if hero_owner %}
+    <div class="cx-heading">
+        <span class="material-symbols-outlined">request_quote</span>Бюджеты держателей {{ hero_owner.year }}
+        <span class="cx-heading-note">сценарий «{{ hero_owner.version }}» · деньги, ₽ с НДС</span>
+        <a href="{{ hero_owner.url }}" class="cx-ob-open">все бюджеты и PDF<span class="material-symbols-outlined">arrow_forward</span></a>
+    </div>
+    <div class="cx-panel cx-ob">
+        <div class="cx-ob-kpis">
+            {% if hero_owner.income %}<span><em>Поступления</em><b>{{ hero_owner.income }}</b></span>{% endif %}
+            <span><em>Расходы держателей</em><b>{{ hero_owner.total }}</b></span>
+            <span><em>Утверждено</em><b>{{ hero_owner.approved }} из {{ hero_owner.entered }}</b>{% if hero_owner.missing %}<small>ещё не внесли: {{ hero_owner.missing }}</small>{% endif %}</span>
+            <a href="{{ hero_owner.url }}"{% if hero_owner.gaps %} class="cx-ob-gap"{% endif %}><em>Не запланировано статей</em><b>{{ hero_owner.gaps }}</b></a>
+        </div>
+        <table class="cx-ob-table">
+            <thead><tr><th>Бюджетодержатель</th><th>Статус</th><th class="cx-num">I кв.</th><th class="cx-num">II кв.</th><th class="cx-num">III кв.</th><th class="cx-num">IV кв.</th><th class="cx-num">Год</th></tr></thead>
+            <tbody>
+            {% for r in hero_owner.rows %}
+                <tr onclick="location.href='{{ r.url }}'"><td><a href="{{ r.url }}">{{ r.name }}</a>{% if r.rev %} <i class="cx-ob-rev">поступления</i>{% endif %}{% if r.person %}<small>{{ r.person }}</small>{% endif %}</td>
+                    <td><span class="cx-ob-st cx-ob-st-{{ r.st|lower }}">{{ r.st_label }}</span></td>
+                    {% for q in r.q %}<td class="cx-num">{{ q }}</td>{% endfor %}<td class="cx-num"><b>{{ r.year }}</b></td></tr>
+            {% endfor %}
+            <tr class="cx-ob-tot"><td colspan="2">Итого расходы</td>{% for q in hero_owner.total_q %}<td class="cx-num">{{ q }}</td>{% endfor %}<td class="cx-num">{{ hero_owner.total }}</td></tr>
+            </tbody>
+        </table>
+    </div>
+    {% endif %}
+
     {# ---------------- сводка ---------------- #}
     {% if owner %}
     {% if kpi_count %}
