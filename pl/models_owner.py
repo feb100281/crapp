@@ -12,6 +12,10 @@ class BudgetOwner(models.Model):
     note = models.CharField(max_length=300, blank=True, default="", verbose_name="Комментарий")
     sort = models.PositiveSmallIntegerField(default=100, verbose_name="Порядок")
     is_active = models.BooleanField(default=True, verbose_name="Активен")
+    department = models.ForeignKey("pl.Department", null=True, blank=True, on_delete=models.SET_NULL,
+                                   related_name="budget_owners", verbose_name="Подразделение",
+                                   help_text="Для бюджета подразделения: держатель планирует любые статьи, "
+                                             "но только этого подразделения. Пусто — обычный держатель по статьям.")
 
     class Meta:
         verbose_name = "Бюджетодержатель"
@@ -24,7 +28,9 @@ class BudgetOwner(models.Model):
     def codes(self) -> list[str]:
         """Счета держателя с подсчетами; подсчёт, закреплённый за другим держателем, — у того."""
         own = {oa.account_id for oa in OwnerAccount.objects.filter(owner=self)}
-        taken = dict(OwnerAccount.objects.exclude(owner=self).values_list("account_id", "owner_id"))
+        taken = {} if self.department_id else dict(
+            OwnerAccount.objects.exclude(owner=self).filter(owner__department__isnull=True)
+            .values_list("account_id", "owner_id"))
         accs = {a.pk: a for a in GLAccount.objects.all()}
         kids = {}
         for a in accs.values():
@@ -38,16 +44,18 @@ class BudgetOwner(models.Model):
 
 
 class OwnerAccount(models.Model):
-    """Статья P&L за держателем; счёт-группа — со всеми подсчетами. Одна статья — один держатель."""
+    """Статья P&L за держателем; счёт-группа — со всеми подсчетами.
+    У держателей по статьям статья одна на всех; у держателей-подразделений — список статей для ввода."""
 
     owner = models.ForeignKey(BudgetOwner, on_delete=models.CASCADE, related_name="accounts",
                               verbose_name="Бюджетодержатель")
-    account = models.OneToOneField(GLAccount, on_delete=models.CASCADE, related_name="budget_owner",
-                                   verbose_name="Статья P&L", limit_choices_to={"section__gte": 20})
+    account = models.ForeignKey(GLAccount, on_delete=models.CASCADE, related_name="owner_links",
+                                verbose_name="Статья P&L", limit_choices_to={"section__gte": 20})
 
     class Meta:
         verbose_name = "Статья бюджетодержателя"
         verbose_name_plural = "Статьи бюджетодержателя"
+        constraints = [models.UniqueConstraint(fields=["owner", "account"], name="uniq_owner_account")]
 
     def __str__(self):
         return f"{self.account} → {self.owner}"

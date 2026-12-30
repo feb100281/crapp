@@ -41,20 +41,29 @@
         <div><i>Бюджетодержатель:</i> {{ o.owner.name }}<br><i>Ответственный:</i> {{ o.owner.person|default:"—" }}</div>
     </div>
     <h1>Бюджет бюджетодержателя «{{ o.owner.name }}» на {{ v.year|unlocalize }} год</h1>
-    <div class="sub">{% if o.rev %}Бюджет денежных поступлений{% else %}Бюджет движения денежных средств{% endif %}, ₽ · сформирован {{ now|date:"d.m.Y" }}</div>
+    <div class="sub">{% if o.rev %}Бюджет денежных поступлений{% else %}Бюджет движения денежных средств{% endif %}{% if o.dept %} · подразделение «{{ o.dept }}»{% endif %}, ₽ · сформирован {{ now|date:"d.m.Y" }}</div>
+    {% if o.mixed %}
+    <div class="kpis">
+        <div><em>Поступления за год</em><b>{{ o.in_year }}</b></div>
+        <div><em>Расходы к оплате</em><b>{{ o.year }}</b></div>
+        <div><em>в т.ч. НДС в расходах</em><b>{{ o.vat }}</b></div>
+        <div><em>Сальдо денег</em><b{% if o.saldo_neg %} style="color:#9b1c2c"{% endif %}>{{ o.saldo }}</b></div>
+    </div>
+    {% else %}
     <div class="kpis">
         <div><em>{% if o.rev %}Поступления за год{% else %}К оплате за год{% endif %}</em><b>{{ o.year }}</b></div>
         <div><em>в т.ч. НДС</em><b>{{ o.vat }}</b></div>
         <div><em>{% if o.rev %}Выручка{% else %}Расходы{% endif %} в P&amp;L, без НДС</em><b>{{ o.pl_year }}</b></div>
         <div style="flex:1.7"><em>I / II / III / IV кв.</em><b style="font-size:10pt;white-space:nowrap">{{ o.q|join:" · " }}</b></div>
     </div>
+    {% endif %}
 
     <h2>По статьям и кварталам</h2>
     <table>
         <thead><tr><th style="width:9%">Код</th><th>Статья</th><th class="num">I кв.</th><th class="num">II кв.</th><th class="num">III кв.</th><th class="num">IV кв.</th><th class="num">Итого год</th><th class="num">Доля</th><th class="num">P&amp;L без НДС</th></tr></thead>
         <tbody>
-        {% for g in o.groups %}<tr><td class="muted">{{ g.code }}</td><td>{{ g.name }}</td>{% for q in g.q %}<td class="num">{{ q }}</td>{% endfor %}<td class="num"><b>{{ g.year }}</b></td><td class="num muted">{{ g.share }}</td><td class="num">{{ g.pl_year }}</td></tr>{% endfor %}
-        <tr class="tot"><td colspan="2">Итого</td>{% for q in o.q %}<td class="num">{{ q }}</td>{% endfor %}<td class="num">{{ o.year }}</td><td class="num">100%</td><td class="num">{{ o.pl_year }}</td></tr>
+        {% for g in o.groups %}{% if o.mixed %}{% ifchanged g.rev %}{% if not g.rev %}<tr class="tot"><td colspan="2">Итого поступления</td>{% for q in o.in_q %}<td class="num">{{ q }}</td>{% endfor %}<td class="num">{{ o.in_year }}</td><td class="num">100%</td><td class="num"></td></tr>{% endif %}<tr class="grp"><td colspan="9" style="color:#7a2433;font-style:italic;border-bottom:0;padding-top:8px">{% if g.rev %}Поступления{% else %}Расходы{% endif %}</td></tr>{% endifchanged %}{% endif %}<tr><td class="muted">{{ g.code }}</td><td>{{ g.name }}</td>{% for q in g.q %}<td class="num">{{ q }}</td>{% endfor %}<td class="num"><b>{{ g.year }}</b></td><td class="num muted">{{ g.share }}</td><td class="num">{{ g.pl_year }}</td></tr>{% endfor %}
+        <tr class="tot"><td colspan="2">{% if o.mixed %}Итого расходы{% else %}Итого{% endif %}</td>{% for q in o.q %}<td class="num">{{ q }}</td>{% endfor %}<td class="num">{{ o.year }}</td><td class="num">100%</td><td class="num">{{ o.pl_year }}</td></tr>
         </tbody>
     </table>
 
@@ -63,16 +72,17 @@
         <thead><tr><th style="width:2.5%">№</th><th style="width:21%">Строка бюджета</th><th style="width:5%">НДС</th>{% for m in months %}<th class="num">{{ m }}</th>{% endfor %}<th class="num">Год</th></tr></thead>
         <tbody>
         {% for g in o.groups %}
+            {% if o.mixed %}{% ifchanged g.rev %}{% if not g.rev %}<tr class="tot"><td></td><td colspan="2">Итого поступления</td>{% for c in o.in_cells %}<td class="num">{{ c }}</td>{% endfor %}<td class="num">{{ o.in_year }}</td></tr>{% endif %}{% endifchanged %}{% endif %}
             <tr class="grp"><td></td><td colspan="2">{{ g.code }} {{ g.name }}</td>{% for c in g.cells %}<td class="num">{{ c }}</td>{% endfor %}<td class="num">{{ g.year }}</td></tr>
             {% for r in g.rows %}
             <tr><td class="muted">{{ r.n }}</td><td>{{ r.name }}{% if r.note or r.dept != "Общие расходы" %}<span class="note">{% if r.dept != "Общие расходы" %}{{ r.dept }}{% if r.note %} · {% endif %}{% endif %}{{ r.note }}</span>{% endif %}</td><td class="muted" style="white-space:nowrap">{{ r.vat }}</td>{% for c in r.cells %}<td class="num">{{ c }}</td>{% endfor %}<td class="num"><b>{{ r.year }}</b></td></tr>
             {% endfor %}
         {% endfor %}
-        <tr class="tot"><td></td><td colspan="2">{% if o.rev %}Итого поступления{% else %}Итого к оплате{% endif %}</td>{% for c in o.cells %}<td class="num">{{ c }}</td>{% endfor %}<td class="num">{{ o.year }}</td></tr>
+        <tr class="tot"><td></td><td colspan="2">{% if o.rev %}Итого поступления{% elif o.mixed %}Итого расходы к оплате{% else %}Итого к оплате{% endif %}</td>{% for c in o.cells %}<td class="num">{{ c }}</td>{% endfor %}<td class="num">{{ o.year }}</td></tr>
         </tbody>
     </table>
 
-    <div class="sign"><div>Бюджетодержатель <u></u> {{ o.owner.person }}</div><div>{% if o.approved %}Утверждено{% else %}Согласовано{% endif %}: финансовый директор <u></u> {% if o.approved %}{{ o.approved_by }}{% endif %}</div></div>
+    <div class="sign"><div>{% if o.dept %}Руководитель подразделения{% else %}Бюджетодержатель{% endif %} <u></u> {{ o.owner.person }}</div><div>{% if o.approved %}Утверждено{% else %}Согласовано{% endif %}: финансовый директор <u></u> {% if o.approved %}{{ o.approved_by }}{% endif %}</div></div>
 </section>
 {% empty %}
 <p class="muted">Строк бюджета нет.</p>

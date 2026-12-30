@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from django.contrib import admin
+from django.forms.models import BaseInlineFormSet
+from django.db.models import Count
 from django.shortcuts import get_object_or_404
 from django.template.response import TemplateResponse
 from django.urls import path, reverse
@@ -16,8 +18,26 @@ from ..models import BudgetOwner, Department, OwnerAccount
 from ..models_budget import BudgetVersion
 
 
+class OwnerAccountFormSet(BaseInlineFormSet):
+    """Статья держателя по статьям — только у одного такого держателя; подразделениям можно повторять."""
+
+    def clean(self):
+        super().clean()
+        if self.instance.department_id:
+            return
+        for form in self.forms:
+            acc = form.cleaned_data.get("account") if hasattr(form, "cleaned_data") else None
+            if not acc or form.cleaned_data.get("DELETE"):
+                continue
+            other = OwnerAccount.objects.filter(account=acc, owner__department__isnull=True) \
+                .exclude(owner_id=self.instance.pk).select_related("owner").first()
+            if other:
+                form.add_error("account", f"Статья уже у держателя «{other.owner.name}»")
+
+
 class OwnerAccountInline(admin.TabularInline):
     model = OwnerAccount
+    formset = OwnerAccountFormSet
     extra = 1
     autocomplete_fields = ("account",)
     verbose_name = "Статья P&L"
@@ -26,11 +46,11 @@ class OwnerAccountInline(admin.TabularInline):
 
 @admin.register(BudgetOwner)
 class BudgetOwnerAdmin(AppModelAdmin):
-    list_display = ("name", "person", "accounts_list", "report_link", "is_active")
+    list_display = ("name", "person", "department", "accounts_list", "report_link", "is_active")
     list_editable = ("is_active",)
     search_fields = ("name", "person", "accounts__account__name", "accounts__account__code")
     inlines = [OwnerAccountInline]
-    fields = ("name", "person", "note", "sort", "is_active")
+    fields = ("name", "person", "department", "note", "sort", "is_active")
 
     @admin.display(description="Статьи")
     def accounts_list(self, obj):
@@ -72,10 +92,37 @@ class BudgetOwnerAdmin(AppModelAdmin):
         owner = get_object_or_404(BudgetOwner, pk=pk)
         versions, v = self._version(request)
         codes = owner.codes()
-        accounts = list(GLAccount.objects.filter(code__in=codes, children__isnull=True).order_by("code"))
-        depts = list(Department.objects.filter(is_active=True).order_by("sort", "name"))
-        default_dept = next((d for d in depts if d.name == "Общие расходы"), depts[0] if depts else None)
+        if owner.department_id:
+            own = OwnerAccount.objects.filter(owner=owner).exists()
+            line_codes = set(OwnerBudgetLine.objects.filter(owner=owner).values_list("account__code", flat=True))
+            qs = GLAccount.objects.filter(section__gte=21, section__lte=26, children__isnull=True)
+            if own:
+                qs = qs.filter(code__in=set(codes) | line_codes)
+            accounts = list(qs.order_by("code"))
+            codes = [a.code for a in accounts]
+            depts = [owner.department]
+            default_dept = owner.department
+        else:
+            accounts = list(GLAccount.objects.filter(code__in=codes, children__isnull=True).order_by("code"))
+            depts = list(Department.objects.filter(is_active=True).order_by("sort", "name"))
+            default_dept = next((d for d in depts if d.name == "Общие расходы"), depts[0] if depts else None)
         from ..models_owner import OwnerApproval, OwnerStatus
+
+        foreign = OwnerBudgetLine.objects.none()
+        if owner.department_id and v is not None:
+            foreign = OwnerBudgetLine.objects.filter(version=v, department=owner.department).exclude(owner=owner)
+        if request.method == "POST" and v is not None and request.POST.get("status") == "pull":
+            if not self.has_change_permission(request) or v.locked:
+                raise PermissionDenied
+            moved = list(foreign.select_related("owner"))
+            start = OwnerBudgetLine.objects.filter(version=v, owner=owner).count()
+            for i, ln in enumerate(moved):
+                ln.note = (ln.note + " · " if ln.note else "") + f"из бюджета «{ln.owner.name}»"
+                ln.owner, ln.sort = owner, start + i
+            OwnerBudgetLine.objects.bulk_update(moved, ["owner", "sort", "note"])
+            eng.compute(v)
+            messages.success(request, f"Перенесено строк: {len(moved)} — теперь они в бюджете «{owner.name}»")
+            return redirect(reverse("admin:pl_budgetowner_budget", args=[owner.pk]) + f"?v={v.pk}")
 
         appr = OwnerApproval.of(v, owner) if v else None
         if request.method == "POST" and v is not None and request.POST.get("status"):
@@ -152,13 +199,13 @@ class BudgetOwnerAdmin(AppModelAdmin):
         to_pl = []
         if v:
             for (d, code), vals in sorted(eng.owner_cells(v).items(), key=lambda x: (x[0][1], x[0][0])):
-                if code in codes:
+                if (d == owner.department.name) if owner.department_id else (code in codes):
                     acc = next((a for a in accounts if a.code == code), None)
                     to_pl.append({"code": code, "name": acc.name if acc else code, "dept": d,
                                   "year": money(abs(sum(vals)))})
         used = {l.account_id for l in lines if any(l.values())}
         empty_accounts = []
-        if v and len(used) < len(accounts):
+        if v and not owner.department_id and len(used) < len(accounts):
             from django.db.models import Sum
 
             from ..models import PLLine
@@ -170,8 +217,10 @@ class BudgetOwnerAdmin(AppModelAdmin):
             empty_accounts = [{"code": a.code, "name": a.name,
                                "fact": money(abs(fact.get(a.code) or 0)) if round(fact.get(a.code) or 0) else ""}
                               for a in accounts if a.pk not in used]
+        pull = [{"owner": o, "n": n} for o, n in foreign.values_list("owner__name").annotate(n=Count("pk"))] \
+            if owner.department_id else []
         return TemplateResponse(request, "pl/owner_budget.html", {
-            "empty_accounts": empty_accounts,
+            "empty_accounts": empty_accounts, "pull": pull, "pull_n": sum(x["n"] for x in pull),
             **self.admin_site.each_context(request), "opts": self.model._meta, "owner": owner, "versions": versions,
             "v": v, "accounts": accounts, "depts": depts, "rows": rows, "months": MONTHS, "to_pl": to_pl,
             "locked": read_only, "v_locked": bool(v and v.locked), "appr": appr,

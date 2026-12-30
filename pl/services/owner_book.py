@@ -90,17 +90,22 @@ def owners_data(v: BudgetVersion, owner_id=None) -> list[dict]:
             pl, vat_label = vals, "+ НДС" if add else "без НДС"
         o = owners.setdefault(ln.owner_id, {"owner": ln.owner, "groups": {}, "rev": True})
         o["rev"] = o["rev"] and ln.account.section == Section.REVENUE
-        g = o["groups"].setdefault(ln.account.code, {"code": ln.account.code, "name": ln.account.name, "rows": []})
+        g = o["groups"].setdefault(ln.account.code, {"code": ln.account.code, "name": ln.account.name, "rows": [],
+                                                     "rev": ln.account.section == Section.REVENUE})
         g["rows"].append({"name": ln.name, "dept": ln.department.name, "note": ln.note, "vat": vat_label,
                           "cash": list(cash), "pl": list(pl)})
     out = []
     for o in owners.values():
-        groups = list(o["groups"].values())
+        groups = sorted(o["groups"].values(), key=lambda g: (not g["rev"], g["code"]))
         for g in groups:
             g["cash"], g["pl"] = _sum(g["rows"]), _sum(g["rows"], "pl")
-        cash, pl = _sum(groups), _sum(groups, "pl")
-        out.append({**o, "groups": groups, "cash": cash, "pl": pl,
-                    "year": sum(cash), "pl_year": sum(pl), "vat": sum(cash) - sum(pl)})
+        inc = [g for g in groups if g["rev"]]
+        exp = [g for g in groups if not g["rev"]] or inc      # только поступления — показываем их
+        cash, pl = _sum(exp), _sum(exp, "pl")
+        in_cash = _sum(inc)
+        out.append({**o, "groups": groups, "cash": cash, "pl": pl, "mixed": bool(inc) and not o["rev"],
+                    "year": sum(cash), "pl_year": sum(pl), "vat": sum(cash) - sum(pl),
+                    "in_cash": in_cash, "in_year": sum(in_cash)})
     return out
 
 
@@ -115,7 +120,7 @@ def coverage(v: BudgetVersion) -> dict:
     fact = dict(PLLine.objects.filter(period__in=months, account_code__in=accs).exclude(source="ALLOC")
                 .values("account_code").annotate(s=Sum("amount")).values_list("account_code", "s"))
     owner_of = {}
-    for o in BudgetOwner.objects.filter(is_active=True):
+    for o in BudgetOwner.objects.filter(is_active=True, department__isnull=True):
         for code in o.codes():
             owner_of.setdefault(code, o)
     planned = {}
@@ -150,12 +155,13 @@ def card(user) -> dict | None:
         return None
     data = owners_data(v)
     exp = [o for o in data if not o["rev"]]
-    income = [o for o in data if o["rev"]]
+    income = [o for o in data if o["in_year"]]
     appr = approvals(v)
     rows = []
-    for o in sorted(income, key=lambda x: -x["year"]) + sorted(exp, key=lambda x: -x["year"]):
+    for o in sorted([o for o in data if o["rev"]], key=lambda x: -x["year"]) + sorted(exp, key=lambda x: -x["year"]):
         a = appr.get(o["owner"].pk)
         rows.append({"name": o["owner"].name, "person": o["owner"].person, "rev": o["rev"],
+                     "income": _fmt(o["in_year"]) if o["mixed"] else "",
                      "st": a.status if a else OwnerStatus.DRAFT, "st_label": a.label() if a else "черновик",
                      "q": [_fmt(x) for x in _quarters(o["cash"])], "year": _fmt(o["year"]),
                      "url": reverse("admin:pl_budgetowner_budget", args=[o["owner"].pk]) + f"?v={v.pk}"})
@@ -164,7 +170,7 @@ def card(user) -> dict | None:
     total_owners = BudgetOwner.objects.filter(is_active=True).count()
     cov = coverage(v)
     return {"year": str(v.year), "version": v.name, "rows": rows,
-            "income": money(sum(o["year"] for o in income)) if income else "",
+            "income": money(sum(o["in_year"] for o in income)) if income else "",
             "total": money(sum(o["year"] for o in exp)), "total_q": [_fmt(x) for x in exp_q],
             "approved": done, "entered": len(data), "missing": max(0, total_owners - len(data)),
             "gaps": cov["count"], "url": reverse("admin:pl_budgetowner_book") + f"?v={v.pk}"}
@@ -209,17 +215,21 @@ def context(v: BudgetVersion, owner_id=None, embed: bool = False) -> dict:
             for r in g["rows"]:
                 n += 1
                 rows.append({**r, "n": n, "cells": cells(r["cash"]), "year": _fmt(sum(r["cash"]))})
+            base = o["in_year"] if g["rev"] and o["mixed"] else o["year"]
             groups.append({**g, "rows": rows, "cells": cells(g["cash"]), "year": _fmt(sum(g["cash"])),
                            "q": cells(_quarters(g["cash"])), "pl_year": _fmt(sum(g["pl"])),
-                           "share": f"{100 * sum(g['cash']) / o['year']:.0f}%" if o["year"] else ""})
+                           "share": f"{100 * sum(g['cash']) / base:.0f}%" if base else ""})
         owners.append({"owner": o["owner"], "rev": o["rev"], "status": a.label(), "approved": a.status == OwnerStatus.APPROVED,
                        "approved_by": a.approved_by, "groups": groups, "cells": cells(o["cash"]), "year": _fmt(o["year"]),
                        "q": cells(_quarters(o["cash"])), "pl_year": _fmt(o["pl_year"]), "vat": _fmt(o["vat"]),
-                       "pl_q": cells(_quarters(o["pl"]))})
+                       "pl_q": cells(_quarters(o["pl"])), "mixed": o["mixed"], "dept": o["owner"].department,
+                       "in_year": _fmt(o["in_year"]), "in_cells": cells(o["in_cash"]),
+                       "in_q": cells(_quarters(o["in_cash"])),
+                       "saldo": _fmt(o["in_year"] - o["year"]), "saldo_neg": o["in_year"] < o["year"]})
     exp = [o for o in data if not o["rev"]]
     total = [sum(o["cash"][i] for o in exp) for i in range(12)]
     pl_total = [sum(o["pl"][i] for o in exp) for i in range(12)]
-    income = sum(o["year"] for o in data if o["rev"])
+    income = sum(o["in_year"] for o in data)
     single = owners[0]["owner"] if owner_id and owners else None
     return {"v": v, "status": status, "owners": owners, "single": single, "months": MONTHS,
             "company": getattr(settings, "UNFOLD", {}).get("SITE_TITLE", ""),
@@ -315,7 +325,7 @@ def workbook(v, owner_id=None) -> bytes:
                         description=f"Ответственный: {o['owner'].person or '—'} · статус: {a.label()}")
         rows, n = [], 0
         for g in o["groups"]:
-            rows.append(Row(["", f"{g['code']} {g['name']}", "", "", *[round(x) or None for x in g["cash"]],
+            rows.append(Row(["", f"{g['code']} {g['name']}" + (" — поступления" if g["rev"] and o["mixed"] else ""), "", "", *[round(x) or None for x in g["cash"]],
                              round(sum(g["cash"])), round(sum(g["pl"])), ""], level=1, bold=True))
             for r in g["rows"]:
                 n += 1

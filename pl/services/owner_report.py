@@ -16,7 +16,13 @@ def build(owner, version, dept: str | None = None) -> dict:
     from ..models import PLLine
     from ..models_budget import BudgetValue
 
+    from ..models_owner import OwnerBudgetLine
+
     codes = owner.codes()
+    if owner.department_id:
+        dept = owner.department.name
+        codes = sorted(set(codes) | set(OwnerBudgetLine.objects.filter(version=version, owner=owner)
+                                        .values_list("account__code", flat=True)))
     accs = {a.code: a for a in GLAccount.objects.filter(code__in=codes)}
     year = version.year
 
